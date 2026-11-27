@@ -304,4 +304,44 @@ class LoanRepaymentTransactionTest {
         assertEquals(1_000L, dao.loanById("loan-1")!!.outstandingPoisha)
         assertEquals(0, dao.observeRepayments("loan-1").first().size)
     }
+    @Test
+    fun branchCashDayClosingPersistsWithSyncEventAndExactVariance() = runBlocking {
+        val closing = BranchCashDayClosingEntity(
+            id = "cash-close-1", organizationId = "org-1", branchId = "branch-1",
+            businessDate = "2026-11-28", openingCashPoisha = 50_000,
+            loanCollectionsPoisha = 50_000, savingsDepositsPoisha = 40_000,
+            savingsWithdrawalsPoisha = 10_000, expectedClosingPoisha = 130_000,
+            countedClosingPoisha = 125_000, variancePoisha = -5_000, notes = "Test close"
+        )
+        val event = OutboxEntity(
+            id = "cash-close-event-1", organizationId = "org-1",
+            aggregateType = "BRANCH_CASH_DAY_CLOSING", aggregateId = closing.id,
+            eventType = "CASH_DAY_CLOSED", payloadJson = "{}"
+        )
+        dao.closeBranchCashDay(closing, event)
+        assertEquals(closing, dao.observeCashDayClosing("org-1", "branch-1", "2026-11-28").first())
+        assertEquals("cash-close-1", database.outboxDao().pending().first().aggregateId)
+    }
+
+    @Test
+    fun invalidCashDayVarianceIsRejectedWithoutPersistingClose() = runBlocking {
+        val closing = BranchCashDayClosingEntity(
+            id = "cash-close-invalid", organizationId = "org-1", branchId = "branch-1",
+            businessDate = "2026-11-28", openingCashPoisha = 50_000,
+            loanCollectionsPoisha = 50_000, savingsDepositsPoisha = 40_000,
+            savingsWithdrawalsPoisha = 10_000, expectedClosingPoisha = 130_000,
+            countedClosingPoisha = 125_000, variancePoisha = 0, notes = null
+        )
+        val event = OutboxEntity(
+            id = "cash-close-invalid-event", organizationId = "org-1",
+            aggregateType = "BRANCH_CASH_DAY_CLOSING", aggregateId = closing.id,
+            eventType = "CASH_DAY_CLOSED", payloadJson = "{}"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { dao.closeBranchCashDay(closing, event) }
+        }
+        assertEquals(null, dao.observeCashDayClosing("org-1", "branch-1", "2026-11-28").first())
+        assertEquals(emptyList<OutboxEntity>(), database.outboxDao().pending())
+    }
+
 }
