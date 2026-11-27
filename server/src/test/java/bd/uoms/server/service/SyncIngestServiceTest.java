@@ -78,13 +78,13 @@ class SyncIngestServiceTest {
         SyncEventRequest initiated = new SyncEventRequest(
             UUID.randomUUID(), device, org, source, "BRANCH_CASH_TRANSFER", transferId,
             "CASH_TRANSFER_INITIATED", 1, Instant.parse("2026-02-01T10:00:00Z"),
-            new ObjectMapper().readTree("{\\"transferId\\":\\"" + transferId + "\\",\\"sourceBranchId\\":\\"" + source +
-                "\\",\\"destinationBranchId\\":\\"" + destination + "\\",\\"amountPoisha\\":15000}"));
+            new ObjectMapper().readTree("{\"transferId\":\"" + transferId + "\",\"sourceBranchId\":\"" + source +
+                "\",\"destinationBranchId\":\"" + destination + "\",\"amountPoisha\":15000}"));
         SyncEventRequest received = new SyncEventRequest(
             UUID.randomUUID(), device, org, destination, "BRANCH_CASH_TRANSFER", transferId,
             "CASH_TRANSFER_RECEIVED", 1, Instant.parse("2026-02-01T11:00:00Z"),
-            new ObjectMapper().readTree("{\\"transferId\\":\\"" + transferId + "\\",\\"destinationBranchId\\":\\"" +
-                destination + "\\",\\"amountPoisha\\":15000}"));
+            new ObjectMapper().readTree("{\"transferId\":\"" + transferId + "\",\"destinationBranchId\":\"" +
+                destination + "\",\"amountPoisha\":15000}"));
         Jwt token = Jwt.withTokenValue("test-token").header("alg", "none")
             .claim("organization_id", org.toString()).claim("user_id", user.toString())
             .claim("device_id", device.toString())
@@ -108,10 +108,10 @@ class SyncIngestServiceTest {
         UUID aggregateId = UUID.randomUUID();
         SyncEventRequest first = new SyncEventRequest(eventId, device, org, branch, "MEMBER",
             aggregateId, "MEMBER_UPDATED", 1, Instant.parse("2026-01-01T00:00:00Z"),
-            new ObjectMapper().readTree("{\\"outer\\":{\\"a\\":1,\\"b\\":2},\\"list\\":[{\\"x\\":true,\\"y\\":false}]}"));
+            new ObjectMapper().readTree("{\"outer\":{\"a\":1,\"b\":2},\"list\":[{\"x\":true,\"y\":false}]}"));
         SyncEventRequest reordered = new SyncEventRequest(eventId, device, org, branch, "MEMBER",
             aggregateId, "MEMBER_UPDATED", 1, Instant.parse("2026-01-01T00:00:00Z"),
-            new ObjectMapper().readTree("{\\"list\\":[{\\"y\\":false,\\"x\\":true}],\\"outer\\":{\\"b\\":2,\\"a\\":1}}"));
+            new ObjectMapper().readTree("{\"list\":[{\"y\":false,\"x\":true}],\"outer\":{\"b\":2,\"a\":1}}"));
 
         assertArrayEquals(service.payloadHash(first), service.payloadHash(reordered));
     }
