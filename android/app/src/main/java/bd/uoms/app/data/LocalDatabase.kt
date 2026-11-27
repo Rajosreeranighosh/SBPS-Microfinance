@@ -424,6 +424,7 @@ data class LoanInstallmentEntity(
     tableName = "loan_repayments",
     indices = [
         Index(value = ["organizationId", "idempotencyKey"], unique = true),
+        Index(value = ["organizationId", "receiptNumber"], unique = true),
         Index(value = ["loanId", "occurredAtEpochMs"])
     ]
 )
