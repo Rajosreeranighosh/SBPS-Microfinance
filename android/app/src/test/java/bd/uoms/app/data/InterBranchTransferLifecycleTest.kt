@@ -80,7 +80,7 @@ class InterBranchTransferLifecycleTest {
         aggregateId = t.id, eventType = type, payloadJson = "{}"
     )
 
-    @Test fun sourceInitiatesAndDestinationSeparatelyConfirmsExactlyOnce() = runBlocking {
+    @Test fun sourceInitiatesAndDestinationSeparatelyConfirmsExactlyOnce(): Unit = runBlocking {
         configureLedger()
         val t = transfer()
         dao.initiateCashTransfer(t, source(t), event(t, "CASH_TRANSFER_INITIATED"))
@@ -117,7 +117,7 @@ class InterBranchTransferLifecycleTest {
         }
     }
 
-    @Test fun failedDestinationMappingLeavesTransferPendingAndDoesNotPostReceipt() = runBlocking {
+    @Test fun failedDestinationMappingLeavesTransferPendingAndDoesNotPostReceipt(): Unit = runBlocking {
         account("cash", "1000", "ASSET", true)
         account("receivable", "1200", "ASSET")
         mapping("CASH_OR_BANK", "cash")
@@ -140,7 +140,7 @@ class InterBranchTransferLifecycleTest {
         assertNull(ledger.findByIdempotency(t.organizationId, "operational:TRANSFER_IN:${t.id}"))
     }
 
-    @Test fun cannotReceiveTransferAtWrongBranch() = runBlocking {
+    @Test fun cannotReceiveTransferAtWrongBranch(): Unit = runBlocking {
         configureLedger()
         val t = transfer()
         dao.initiateCashTransfer(t, source(t), event(t, "CASH_TRANSFER_INITIATED"))
