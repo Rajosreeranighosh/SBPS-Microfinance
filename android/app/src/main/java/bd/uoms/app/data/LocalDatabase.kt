@@ -624,6 +624,19 @@ interface LoanDao {
                 duplicate.amountPoisha == repayment.amountPoisha) {
                 "Idempotency key was already used for a different repayment"
             }
+            require(allocations.isNotEmpty()) { "A retry must include the original allocation details" }
+            val existingAllocations = allocationsForRepayment(duplicate.id)
+            val existingShape = existingAllocations.map {
+                listOf(it.installmentId, it.installmentNumber.toString(),
+                    it.principalPoisha.toString(), it.interestPoisha.toString())
+            }.sortedBy { it[0] }
+            val retryShape = allocations.map {
+                listOf(it.installmentId, it.installmentNumber.toString(),
+                    it.principalPoisha.toString(), it.interestPoisha.toString())
+            }.sortedBy { it[0] }
+            require(existingShape == retryShape) {
+                "Idempotency key retry has different installment allocations"
+            }
             return
         }
 
