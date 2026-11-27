@@ -650,6 +650,23 @@ interface LoanDao {
             }
             return
         }
+        if (movement.movementType == "EXPENSE") {
+            postOperationalJournal(
+                organizationId = movement.organizationId,
+                branchId = movement.branchId,
+                occurredAtEpochMs = movement.occurredAtEpochMs,
+                reference = movement.referenceNumber ?: movement.id,
+                narration = movement.description,
+                idempotencyKey = "operational:EXPENSE:" + movement.idempotencyKey,
+                sourceType = "EXPENSE",
+                sourceId = movement.id,
+                requiredRoles = listOf("OPERATING_EXPENSE", "CASH_OR_BANK"),
+                postings = listOf(
+                    Triple("OPERATING_EXPENSE", movement.amountPoisha, 0L),
+                    Triple("CASH_OR_BANK", 0L, movement.amountPoisha)
+                )
+            )
+        }
         insertCashMovement(movement)
         insertOutbox(event)
     }
@@ -1058,7 +1075,7 @@ private suspend fun LoanDao.postOperationalJournal(
     if (mappings.values.all { it == null }) return
     require(mappings.values.all { it != null }) { "Configure every required accounting role before posting this transaction" }
     val accountIds = mappings.mapValues { (_, mapping) -> mapping!!.accountHeadId }
-    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME")
+    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME", "SAVINGS_LIABILITY" to "LIABILITY", "OPERATING_EXPENSE" to "EXPENSE")
     val accounts = accountIds.mapValues { (_, accountId) -> operationalAccount(organizationId, accountId) ?: error("A mapped account is inactive or unavailable") }
     requiredRoles.forEach { role ->
         val account = accounts[role] ?: error("Mapped account missing for $role")
