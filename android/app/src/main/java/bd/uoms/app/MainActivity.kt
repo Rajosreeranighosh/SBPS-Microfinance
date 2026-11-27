@@ -2291,12 +2291,14 @@ private fun MemberKycEditorDialog(
 @Composable
 private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val store = remember { SyncCredentialsStore(context) }
     val outboxDao = remember { LocalDatabase.get(context).outboxDao() }
     val pendingCount by outboxDao.observePendingCount().collectAsState(initial = 0)
     val syncedCount by outboxDao.observeSyncedCount().collectAsState(initial = 0)
     val conflictCount by outboxDao.observeConflictCount().collectAsState(initial = 0)
     val rejectedCount by outboxDao.observeRejectedCount().collectAsState(initial = 0)
+    val authRequiredCount by outboxDao.observeAuthRequiredCount().collectAsState(initial = 0)
     val existing = remember { store.load() }
     var baseUrl by remember { mutableStateOf(existing?.baseUrl ?: "") }
     var organizationId by remember { mutableStateOf(existing?.organizationId ?: "") }
@@ -2332,8 +2334,8 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (bengali) "সিঙ্ক অবস্থা" else "Synchronization status", style = MaterialTheme.typography.titleMedium)
                     Text(if (bengali) "অপেক্ষমাণ: $pendingCount • সম্পন্ন: $syncedCount" else "Pending: $pendingCount • Synced: $syncedCount")
-                    Text(if (bengali) "দ্বন্দ্ব: $conflictCount • প্রত্যাখ্যাত: $rejectedCount" else "Conflicts: $conflictCount • Rejected: $rejectedCount")
-                    if (conflictCount + rejectedCount > 0) {
+                    Text(if (bengali) "দ্বন্দ্ব: $conflictCount • প্রত্যাখ্যাত: $rejectedCount • অনুমোদন দরকার: $authRequiredCount" else "Conflicts: $conflictCount • Rejected: $rejectedCount • Re-authentication: $authRequiredCount")
+                    if (conflictCount + rejectedCount + authRequiredCount > 0) {
                         Text(
                             if (bengali) "দ্বন্দ্ব বা প্রত্যাখ্যাত ইভেন্ট সমাধান না হওয়া পর্যন্ত পুনরায় পাঠানো হবে না।"
                             else "Conflicted or rejected events are held for review and will not be resent automatically.",
@@ -2361,6 +2363,7 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
                 onClick = {
                     try {
                         store.save(SyncCredentials(baseUrl, organizationId, branchId, deviceId, userId, accessToken))
+                        scope.launch { outboxDao.resumeAfterCredentialsUpdated() }
                         SyncScheduler.runNow(context)
                         message = if (bengali) "সিঙ্ক কনফিগারেশন নিরাপদে সংরক্ষিত হয়েছে।" else "Sync configuration saved securely. A sync attempt has been queued."
                         isError = false
