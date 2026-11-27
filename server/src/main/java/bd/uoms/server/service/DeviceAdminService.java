@@ -117,8 +117,7 @@ public class DeviceAdminService {
         jdbc.update("""
             INSERT INTO server_audit_logs
               (organization_id,actor_user_id,action,resource_type,resource_id,correlation_id,details)
-            VALUES (?,?,?,'REGISTERED_DEVICE',?,?,?::jsonb)
-            """, org, actor, action, device, device,
-            "{\\"status\\":\\"" + status + "\\"}");
+            VALUES (?,?,?,'REGISTERED_DEVICE',?,?,jsonb_build_object('status',?))
+            """, org, actor, action, device, device, status);
     }
 }
