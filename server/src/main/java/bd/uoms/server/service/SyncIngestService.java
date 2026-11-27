@@ -134,6 +134,12 @@ public class SyncIngestService {
     }
 
     private SyncBatchResponse.EventResult applyMasterDataEvent(SyncEventRequest event, UUID actorUserId) {
+        if (!Set.of(
+            "MEMBER_CREATED", "CENTER_CREATED", "FIELD_OFFICER_CREATED", "MEMBER_GROUP_CREATED",
+            "SAVINGS_PRODUCT_CREATED", "SAVINGS_ACCOUNT_OPENED", "LOAN_PRODUCT_CREATED",
+            "LOAN_APPLICATION_SUBMITTED", "LOAN_APPLICATION_APPROVED", "LOAN_APPLICATION_REJECTED",
+            "ACCOUNT_HEAD_CREATED"
+        ).contains(event.eventType())) return null;
         var p = event.payload();
         UUID id;
         try {
