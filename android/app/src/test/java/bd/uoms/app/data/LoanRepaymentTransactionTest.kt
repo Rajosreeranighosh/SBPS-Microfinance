@@ -400,7 +400,7 @@ class LoanRepaymentTransactionTest {
         assertEquals(1, database.openHelper.readableDatabase.query(
             "SELECT COUNT(*) FROM branch_cash_movements WHERE idempotencyKey = 'cash-retry-key'"
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
-        assertEquals(1, database.outboxDao().pending().first().size)
+        assertEquals("cash-retry-event", database.outboxDao().pending().first().id)
     }
 
 }
