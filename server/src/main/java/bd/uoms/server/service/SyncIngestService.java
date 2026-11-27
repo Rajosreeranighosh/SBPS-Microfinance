@@ -155,6 +155,7 @@ public class SyncIngestService {
             }
         }
         int inserted;
+        try {
         switch (event.eventType()) {
             case "MEMBER_CREATED" -> {
                 inserted = jdbc.update("""
@@ -191,7 +192,7 @@ public class SyncIngestService {
                       (organization_id,id,branch_id,center_id,field_officer_id,code,name_bn,name_en,meeting_day)
                     SELECT ?,?,?,?,?,?,?,?,?
                     WHERE EXISTS (SELECT 1 FROM server_centers WHERE organization_id=? AND id=? AND branch_id=?)
-                    AND (? IS NULL OR EXISTS (SELECT 1 FROM server_field_officers WHERE organization_id=? AND id=? AND branch_id=?))
+                    AND (?::uuid IS NULL OR EXISTS (SELECT 1 FROM server_field_officers WHERE organization_id=? AND id=? AND branch_id=?))
                     ON CONFLICT DO NOTHING
                     """, event.organizationId(), id, event.branchId(), centerId, officerId,
                     p.path("code").asText(), p.path("nameBn").asText(), optionalText(p,"nameEn"),
@@ -278,6 +279,9 @@ public class SyncIngestService {
                     p.path("normalSide").asText(), p.path("isCashOrBank").asBoolean(false));
             }
             default -> { return null; }
+        }
+        } catch (IllegalArgumentException ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_MASTER_DATA_PAYLOAD", "Master-data payload contains an invalid identifier or value");
         }
         if (inserted != 1) {
             return recordDomainConflict(event, actorUserId, "MASTER_DATA_DUPLICATE_OR_DEPENDENCY_MISSING",
