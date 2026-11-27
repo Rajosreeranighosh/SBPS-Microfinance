@@ -209,9 +209,9 @@ interface OutboxDao {
 @Database(
     entities = [
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
-        MemberGroupEntity::class, OutboxEntity::class
+        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, OutboxEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -219,7 +219,7 @@ abstract class LocalDatabase : RoomDatabase() {
     abstract fun centerDao(): CenterDao
     abstract fun fieldOfficerDao(): FieldOfficerDao
     abstract fun memberGroupDao(): MemberGroupDao
-    abstract fun outboxDao(): OutboxDao
+    abstract fun outboxDao(): OutboxDao\n    abstract fun savingsDao(): SavingsDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -244,6 +244,20 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS savings_products (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, code TEXT NOT NULL, nameBn TEXT NOT NULL, nameEn TEXT, minimumBalancePoisha INTEGER NOT NULL, annualRateBasisPoints INTEGER NOT NULL, status TEXT NOT NULL, updatedAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_savings_products_organizationId_code ON savings_products(organizationId, code)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS savings_accounts (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, memberId TEXT NOT NULL, productId TEXT NOT NULL, accountNumber TEXT NOT NULL, balancePoisha INTEGER NOT NULL, status TEXT NOT NULL, openedAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_savings_accounts_organizationId_accountNumber ON savings_accounts(organizationId, accountNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_savings_accounts_organizationId_memberId ON savings_accounts(organizationId, memberId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS savings_transactions (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, accountId TEXT NOT NULL, memberId TEXT NOT NULL, transactionType TEXT NOT NULL, amountPoisha INTEGER NOT NULL, balanceAfterPoisha INTEGER NOT NULL, idempotencyKey TEXT NOT NULL, occurredAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_savings_transactions_organizationId_idempotencyKey ON savings_transactions(organizationId, idempotencyKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_savings_transactions_accountId_occurredAtEpochMs ON savings_transactions(accountId, occurredAtEpochMs)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -252,7 +266,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
     }
 }
