@@ -656,6 +656,12 @@ interface LoanDao {
     @Query("SELECT * FROM branch_cash_movements WHERE organizationId = :organizationId AND idempotencyKey = :key LIMIT 1")
     suspend fun cashMovementByIdempotencyKey(organizationId: String, key: String): BranchCashMovementEntity?
 
+    @Query("""SELECT * FROM branch_cash_movements WHERE organizationId = :organizationId
+        AND movementType IN ('TRANSFER_OUT', 'TRANSFER_IN')
+        AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs
+        ORDER BY occurredAtEpochMs, referenceNumber, branchId""")
+    fun observeInterBranchTransfers(organizationId: String, startEpochMs: Long, endEpochMs: Long): Flow<List<BranchCashMovementEntity>>
+
     @Transaction
     suspend fun postCashTransfer(
         transferId: String,
