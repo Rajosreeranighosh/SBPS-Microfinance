@@ -444,6 +444,25 @@ data class BranchCashMovementEntity(
 )
 
 @Entity(
+    tableName = "branch_cash_transfers",
+    indices = [
+        Index(value = ["organizationId", "id"], unique = true),
+        Index(value = ["organizationId", "destinationBranchId", "status"])
+    ]
+)
+data class BranchCashTransferEntity(
+    @PrimaryKey val id: String,
+    val organizationId: String,
+    val sourceBranchId: String,
+    val destinationBranchId: String,
+    val amountPoisha: Long,
+    val description: String,
+    val status: String = "PENDING",
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val receivedAtEpochMs: Long? = null
+)
+
+@Entity(
     tableName = "loan_products",
     indices = [Index(value = ["organizationId", "code"], unique = true)]
 )
@@ -661,6 +680,98 @@ interface LoanDao {
         AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs
         ORDER BY occurredAtEpochMs, referenceNumber, branchId""")
     fun observeInterBranchTransfers(organizationId: String, startEpochMs: Long, endEpochMs: Long): Flow<List<BranchCashMovementEntity>>
+
+    @Query("SELECT * FROM branch_cash_transfers WHERE organizationId = :organizationId AND id = :transferId LIMIT 1")
+    suspend fun branchCashTransfer(organizationId: String, transferId: String): BranchCashTransferEntity?
+
+    @Query("SELECT * FROM branch_cash_transfers WHERE organizationId = :organizationId AND destinationBranchId = :branchId AND status = 'PENDING' ORDER BY createdAtEpochMs")
+    fun observePendingIncomingTransfers(organizationId: String, branchId: String): Flow<List<BranchCashTransferEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertBranchCashTransfer(transfer: BranchCashTransferEntity)
+
+    @Query("UPDATE branch_cash_transfers SET status = 'RECEIVED', receivedAtEpochMs = :receivedAt WHERE organizationId = :organizationId AND id = :transferId AND status = 'PENDING' AND destinationBranchId = :destinationBranchId")
+    suspend fun markBranchCashTransferReceived(organizationId: String, transferId: String, destinationBranchId: String, receivedAt: Long): Int
+
+    @Transaction
+    suspend fun initiateCashTransfer(
+        transfer: BranchCashTransferEntity,
+        source: BranchCashMovementEntity,
+        event: OutboxEntity
+    ) {
+        require(transfer.id.isNotBlank() && transfer.organizationId.isNotBlank())
+        require(transfer.sourceBranchId.isNotBlank() && transfer.destinationBranchId.isNotBlank() &&
+            transfer.sourceBranchId != transfer.destinationBranchId)
+        require(transfer.amountPoisha > 0 && transfer.status == "PENDING" && transfer.receivedAtEpochMs == null)
+        require(source.organizationId == transfer.organizationId &&
+            source.branchId == transfer.sourceBranchId && source.movementType == "TRANSFER_OUT" &&
+            source.amountPoisha == transfer.amountPoisha && source.referenceNumber == transfer.id &&
+            source.idempotencyKey == "${transfer.id}:OUT")
+        require(event.organizationId == transfer.organizationId &&
+            event.aggregateType == "BRANCH_CASH_TRANSFER" && event.aggregateId == transfer.id &&
+            event.eventType == "CASH_TRANSFER_INITIATED")
+        val existing = branchCashTransfer(transfer.organizationId, transfer.id)
+        if (existing != null) {
+            require(existing == transfer) { "Transfer reference already exists with different details" }
+            return
+        }
+        require(cashMovementByIdempotencyKey(source.organizationId, source.idempotencyKey) == null) {
+            "Transfer source movement already exists"
+        }
+        postOperationalJournal(
+            organizationId = transfer.organizationId, branchId = transfer.sourceBranchId,
+            occurredAtEpochMs = transfer.createdAtEpochMs, reference = transfer.id,
+            narration = transfer.description, idempotencyKey = "operational:TRANSFER_OUT:${transfer.id}",
+            sourceType = "TRANSFER_OUT", sourceId = source.id,
+            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_RECEIVABLE"),
+            postings = listOf(
+                Triple("INTER_BRANCH_RECEIVABLE", transfer.amountPoisha, 0L),
+                Triple("CASH_OR_BANK", 0L, transfer.amountPoisha)
+            )
+        )
+        insertCashMovement(source)
+        insertBranchCashTransfer(transfer)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun confirmCashTransferReceipt(
+        organizationId: String,
+        transferId: String,
+        receivingBranchId: String,
+        destination: BranchCashMovementEntity,
+        event: OutboxEntity
+    ) {
+        val transfer = branchCashTransfer(organizationId, transferId)
+            ?: error("Incoming transfer not found")
+        require(transfer.status == "PENDING") { "Transfer is not pending" }
+        require(receivingBranchId == transfer.destinationBranchId &&
+            destination.branchId == transfer.destinationBranchId) { "Transfer belongs to another branch" }
+        require(destination.organizationId == organizationId &&
+            destination.movementType == "TRANSFER_IN" && destination.amountPoisha == transfer.amountPoisha &&
+            destination.referenceNumber == transfer.id && destination.idempotencyKey == "${transfer.id}:IN")
+        require(event.organizationId == organizationId &&
+            event.aggregateType == "BRANCH_CASH_TRANSFER" && event.aggregateId == transfer.id &&
+            event.eventType == "CASH_TRANSFER_RECEIVED")
+        require(cashMovementByIdempotencyKey(organizationId, destination.idempotencyKey) == null) {
+            "Transfer receipt already exists"
+        }
+        postOperationalJournal(
+            organizationId = organizationId, branchId = transfer.destinationBranchId,
+            occurredAtEpochMs = destination.occurredAtEpochMs, reference = transfer.id,
+            narration = transfer.description, idempotencyKey = "operational:TRANSFER_IN:${transfer.id}",
+            sourceType = "TRANSFER_IN", sourceId = destination.id,
+            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_PAYABLE"),
+            postings = listOf(
+                Triple("CASH_OR_BANK", transfer.amountPoisha, 0L),
+                Triple("INTER_BRANCH_PAYABLE", 0L, transfer.amountPoisha)
+            )
+        )
+        insertCashMovement(destination)
+        check(markBranchCashTransferReceived(organizationId, transfer.id, receivingBranchId,
+            destination.occurredAtEpochMs) == 1) { "Transfer status changed; refresh and retry" }
+        insertOutbox(event)
+    }
 
     @Transaction
     suspend fun postCashTransfer(
@@ -1395,9 +1506,9 @@ interface GeneralLedgerDao {
 @Database(
     entities = [
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
-        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
+        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, BranchCashTransferEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1589,6 +1700,14 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS branch_cash_transfers (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, sourceBranchId TEXT NOT NULL, destinationBranchId TEXT NOT NULL, amountPoisha INTEGER NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL, createdAtEpochMs INTEGER NOT NULL, receivedAtEpochMs INTEGER)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_branch_cash_transfers_organizationId_id ON branch_cash_transfers(organizationId, id)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_branch_cash_transfers_organizationId_destinationBranchId_status ON branch_cash_transfers(organizationId, destinationBranchId, status)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -1597,7 +1716,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15).build().also { INSTANCE = it }
             }
     }
 }
