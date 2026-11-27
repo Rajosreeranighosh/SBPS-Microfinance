@@ -9,7 +9,7 @@ The Android Room database currently models:
 - Disbursed loans with principal, outstanding principal, installment amount, term, and lifecycle status.
 - Installments with due date, aggregate due/paid amounts, and separate principal/interest due/paid components for schedules created under schema v5. Legacy v4 rows retain NULL component fields because their historical principal/interest split cannot be inferred safely.
 - Repayments with an idempotency key and resulting outstanding principal.
-- Schema v6 introduces persisted principal/interest allocation rows linked to each repayment and installment. The new `postAllocatedRepayment` DAO transaction stores these rows together with installment balances, loan outstanding, repayment, and outbox event.
+- Schema v6 introduces persisted principal/interest allocation rows linked to each repayment and installment. Schema v7 adds a persisted receipt number with an organization-scoped unique index; existing historical repayments are migrated with `LEGACY-` identifiers. The `postAllocatedRepayment` DAO transaction stores allocation rows, installment balances, loan outstanding, repayment and outbox event atomically.
 - Outbox events written in the same Room transaction as the local business operation.
 
 The DAO enforces positive amounts, organization/branch/member scope consistency, application review state, approval not exceeding requested principal, and repayment not exceeding the current outstanding balance. Loan balance updates use an optimistic conditional update inside a database transaction.
@@ -18,7 +18,7 @@ The DAO enforces positive amounts, organization/branch/member scope consistency,
 
 This is a development foundation, not a production microfinance ledger.
 
-- The current UI supports creating products, submitting applications, reviewing applications, locally disbursing approved applications, and a Collections tab that previews and posts allocated repayments through the Room transaction. The collection flow requires the operator to affirm the institution-approved component order; advance collections are opt-in with a separate approval confirmation. These confirmations are operator acknowledgements, not centrally enforced policy configuration.
+- The current UI supports creating products, submitting applications, reviewing applications, locally disbursing approved applications, and a Collections tab that previews and posts allocated repayments through the Room transaction. New collections receive a persisted offline receipt number, and recent receipts are shown in the loan collection screen. The collection flow requires the operator to affirm the institution-approved component order; advance collections are opt-in with a separate approval confirmation. These confirmations are operator acknowledgements, not centrally enforced policy configuration.
 - A deterministic flat/reducing interest quote engine now exists, using integer poisha, BigDecimal rate arithmetic, and explicit period-count/periods-per-year inputs. It has unit tests, but its assumptions still require institution approval.
 - Weekly/monthly date generation and a factory that maps calculated quotes into Room installment rows now exist. Month-end monthly dates remain anchored to the original first due date.
 
@@ -31,7 +31,7 @@ This is a development foundation, not a production microfinance ledger.
 - Installment allocation and partial-payment allocation are implemented for supported principal/interest splits. Overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
 - The new allocated repayment DAO requires exact allocation of the collected amount to installment principal/interest components. Future-dated installment allocations require explicit advance authorization. Fees, penalties, and unapplied cash are rejected/not supported.
 - No double-entry accounting journal is posted for disbursement or collection.
-- Offline outbox events are persisted, but authenticated server synchronization, server-side idempotency, conflict resolution, and audit review are not yet implemented.
+- Offline outbox events and receipt numbers are persisted, but printable/shareable receipt documents, authenticated server synchronization, server-side idempotency, conflict resolution, and audit review are not yet implemented.
 - Local organization and branch IDs are demo constants. They must be replaced with authenticated organization/branch context before production.
 
 ## Required implementation order
