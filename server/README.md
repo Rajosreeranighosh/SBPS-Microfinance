@@ -10,6 +10,7 @@ Java 17 / Spring Boot 3.4 API foundation. Build and run from this directory with
 - `POST /api/v1/admin/devices/{deviceId}/revoke`: organization admin revokes a device; ingest/bootstrap checks device status on every request.
 - `POST /api/v1/sync/events`: accepts batches of up to 100 schema-v1 event envelopes.
 - `GET /api/v1/sync/changes?branchId=<uuid>&afterSequence=<n>&limit=<n>`: branch-authorized, cursor-based event download; page size is capped at 200.
+- `GET /api/v1/sync/transfers?branchId=<uuid>`: canonical transfer snapshot for transfers where the authorized branch is source or destination; used to discover incoming transfers and reconcile terminal states.
 - OAuth2 JWT resource-server validation is stateless.
 - Read endpoints require `SCOPE_sync:read`; event ingest requires `SCOPE_sync:write`; device administration requires `SCOPE_devices:admin` plus an active `ORG_ADMIN` or `SYSTEM_ADMIN` role in the organization.
 - Token claims: `organization_id`, `user_id`, `device_id`, and `branch_ids`.
