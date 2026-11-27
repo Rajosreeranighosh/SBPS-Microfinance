@@ -82,9 +82,17 @@ data class BalanceSheetReport(
 
 
 data class InterBranchTransferMovement(val transferId: String?, val branchId: String, val movementType: String, val amountPoisha: Long, val occurredAtEpochMs: Long)
-enum class InterBranchTransferStatus { MATCHED, MISSING_OUT, MISSING_IN, AMOUNT_MISMATCH, DUPLICATE }
-data class InterBranchTransferRow(val transferId: String, val sourceBranchId: String?, val destinationBranchId: String?, val sentPoisha: Long, val receivedPoisha: Long, val status: InterBranchTransferStatus)
-data class InterBranchReconciliationReport(val rows: List<InterBranchTransferRow>, val totalSentPoisha: Long, val totalReceivedPoisha: Long, val outstandingPoisha: Long, val matchedCount: Int, val exceptionCount: Int)
+enum class InterBranchTransferStatus { MATCHED, CANCELLED, MISSING_OUT, MISSING_IN, AMOUNT_MISMATCH, DUPLICATE }
+data class InterBranchTransferRow(
+    val transferId: String, val sourceBranchId: String?, val destinationBranchId: String?,
+    val sentPoisha: Long, val receivedPoisha: Long, val status: InterBranchTransferStatus,
+    val cancelledPoisha: Long = 0L
+)
+data class InterBranchReconciliationReport(
+    val rows: List<InterBranchTransferRow>, val totalSentPoisha: Long, val totalReceivedPoisha: Long,
+    val outstandingPoisha: Long, val matchedCount: Int, val exceptionCount: Int,
+    val cancelledCount: Int = 0
+)
 
 object InterBranchTransferReconciliation {
     fun calculate(movements: List<InterBranchTransferMovement>): InterBranchReconciliationReport {
@@ -93,22 +101,35 @@ object InterBranchTransferReconciliation {
         val rows = groups.map { (id, items) ->
             val outs = items.filter { it.movementType == "TRANSFER_OUT" }
             val ins = items.filter { it.movementType == "TRANSFER_IN" }
-            require(outs.size + ins.size == items.size) { "Unsupported transfer movement type" }
+            val cancels = items.filter { it.movementType == "TRANSFER_CANCEL" }
+            require(outs.size + ins.size + cancels.size == items.size) { "Unsupported transfer movement type" }
             val status = when {
-                outs.size > 1 || ins.size > 1 -> InterBranchTransferStatus.DUPLICATE
+                outs.size > 1 || ins.size > 1 || cancels.size > 1 -> InterBranchTransferStatus.DUPLICATE
                 outs.isEmpty() -> InterBranchTransferStatus.MISSING_OUT
+                cancels.isNotEmpty() && ins.isNotEmpty() -> InterBranchTransferStatus.DUPLICATE
+                cancels.isNotEmpty() && cancels.single().amountPoisha != outs.single().amountPoisha ->
+                    InterBranchTransferStatus.AMOUNT_MISMATCH
+                cancels.size == 1 -> InterBranchTransferStatus.CANCELLED
                 ins.isEmpty() -> InterBranchTransferStatus.MISSING_IN
                 outs.single().amountPoisha != ins.single().amountPoisha -> InterBranchTransferStatus.AMOUNT_MISMATCH
                 else -> InterBranchTransferStatus.MATCHED
             }
-            InterBranchTransferRow(id, outs.firstOrNull()?.branchId, ins.firstOrNull()?.branchId,
+            InterBranchTransferRow(
+                id, outs.firstOrNull()?.branchId, ins.firstOrNull()?.branchId,
                 outs.fold(0L) { sum, item -> Math.addExact(sum, item.amountPoisha) },
-                ins.fold(0L) { sum, item -> Math.addExact(sum, item.amountPoisha) }, status)
-        }.sortedWith(compareBy<InterBranchTransferRow> { it.status == InterBranchTransferStatus.MATCHED }.thenBy { it.transferId })
-        val sent = rows.fold(0L) { sum, row -> Math.addExact(sum, row.sentPoisha) }
+                ins.fold(0L) { sum, item -> Math.addExact(sum, item.amountPoisha) },
+                status, cancels.fold(0L) { sum, item -> Math.addExact(sum, item.amountPoisha) }
+            )
+        }.sortedWith(compareBy<InterBranchTransferRow> {
+            it.status == InterBranchTransferStatus.MATCHED || it.status == InterBranchTransferStatus.CANCELLED
+        }.thenBy { it.transferId })
+        val sent = rows.filter { it.status != InterBranchTransferStatus.CANCELLED }
+            .fold(0L) { sum, row -> Math.addExact(sum, row.sentPoisha) }
         val received = rows.fold(0L) { sum, row -> Math.addExact(sum, row.receivedPoisha) }
         val matched = rows.count { it.status == InterBranchTransferStatus.MATCHED }
-        return InterBranchReconciliationReport(rows, sent, received, Math.subtractExact(sent, received), matched, rows.size - matched)
+        val cancelled = rows.count { it.status == InterBranchTransferStatus.CANCELLED }
+        return InterBranchReconciliationReport(rows, sent, received, Math.subtractExact(sent, received),
+            matched, rows.size - matched - cancelled, cancelled)
     }
 }
 
