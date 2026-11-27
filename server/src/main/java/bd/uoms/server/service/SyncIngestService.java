@@ -60,8 +60,17 @@ public class SyncIngestService {
             if (!Boolean.TRUE.equals(membershipValid)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Device is not active or user lacks branch membership");
             }
-            if (event.schemaVersion() != 1) {
-                results.add(new SyncBatchResponse.EventResult(event.eventId(), "REJECTED", "Unsupported schema version"));
+            Boolean schemaValid = jdbc.queryForObject("""
+                SELECT EXISTS (
+                  SELECT 1 FROM sync_event_schemas
+                  WHERE event_type=? AND aggregate_type=? AND schema_version=? AND enabled=TRUE
+                    AND (?::jsonb) ?& required_payload_fields
+                )
+                """, Boolean.class, event.eventType(), event.aggregateType(), event.schemaVersion(),
+                writeJson(event.payload()));
+            if (!Boolean.TRUE.equals(schemaValid)) {
+                results.add(new SyncBatchResponse.EventResult(event.eventId(), "REJECTED",
+                    "Unknown, disabled or incomplete event schema"));
                 continue;
             }
             byte[] hash = payloadHash(event);
