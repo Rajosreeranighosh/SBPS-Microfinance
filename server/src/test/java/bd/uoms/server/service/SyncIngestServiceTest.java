@@ -55,8 +55,8 @@ class SyncIngestServiceTest {
         SyncEventRequest event = new SyncEventRequest(
             UUID.randomUUID(), device, org, branch, "MEMBER", member,
             "MEMBER_CREATED", 1, Instant.now(),
-            new ObjectMapper().readTree("{\\"id\\":\\"" + member + "\\\",\\"branchId\\":\\"" + branch +
-                "\\\",\\"memberNumber\\":\\"M-001\\",\\"nameBn\\":\\"Member One\\"}")
+            new ObjectMapper().readTree("{\"id\":\"" + member + "\\",\"branchId\":\"" + branch +
+                "\\",\"memberNumber\":\"M-001\",\"nameBn\":\"Member One\"}")
         );
 
         SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
