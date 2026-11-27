@@ -351,6 +351,7 @@ data class BranchCashDayClosingEntity(
     val bankWithdrawalsPoisha: Long = 0L,
     val transferInsPoisha: Long = 0L,
     val transferOutsPoisha: Long = 0L,
+    val loanDisbursementsPoisha: Long = 0L,
     val expectedClosingPoisha: Long,
     val countedClosingPoisha: Long,
     val variancePoisha: Long,
