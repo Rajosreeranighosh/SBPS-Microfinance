@@ -662,6 +662,10 @@ interface LoanDao {
             require(installment.installmentNumber == allocation.installmentNumber) {
                 "Installment number mismatch"
             }
+            require(installment.dueAtEpochMs <= repayment.occurredAtEpochMs &&
+                installment.status == "DUE") {
+                "Only currently due installments can receive a collection"
+            }
             val principalDue = installment.principalDuePoisha
                 ?: error("Legacy installment has no known principal/interest split")
             val interestDue = installment.interestDuePoisha
