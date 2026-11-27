@@ -28,6 +28,6 @@ Set `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `JWT_ISSUER_URI` i
 
 ## Important financial boundary
 
-Most accepted event types are durably stored but still await server-side domain application. The transfer handler applies the canonical transfer lifecycle and posts balanced journals. The complete configurable chart of accounts and handlers for repayments, savings, loan disbursement, cash movements, expenses and KYC are not yet implemented. `ACCEPTED` means stored; only `APPLIED` means the server handler completed. Do not use this development server for live customer funds.
+Most accepted event types are durably stored but still await server-side domain application. The transfer handler applies the canonical transfer lifecycle and posts balanced journals. Savings deposits and withdrawals now validate account/branch ownership, lock the account row, enforce business idempotency and withdrawal minimum balance, update the server balance and post balanced journals. Loan repayments/disbursements, cash movements, expenses and KYC still await server-side financial handlers; the chart of accounts is not yet fully configurable. `ACCEPTED` means stored; only `APPLIED` means the server handler completed. Do not use this development server for live customer funds.
 
 Device enrollment/token issuance, external identity-provider integration, automated multi-branch snapshot reconciliation, financial domain handlers, KYC document upload, deployment, backup/restore drills and independent security testing remain release gates.
