@@ -17,13 +17,14 @@ The DAO enforces positive amounts, organization/branch/member scope consistency,
 
 This is a development foundation, not a production microfinance ledger.
 
-- The current UI supports creating products, submitting applications, and reviewing applications. Disbursement and repayment screens are not yet complete.
+- The current UI supports creating products, submitting applications, reviewing applications, and locally disbursing approved applications with a schedule preview/confirmation flow. Repayment collection UI is not yet complete.
 - A deterministic flat/reducing interest quote engine now exists, using integer poisha, BigDecimal rate arithmetic, and explicit period-count/periods-per-year inputs. It has unit tests, but its assumptions still require institution approval.
 - Weekly/monthly date generation and a factory that maps calculated quotes into Room installment rows now exist. Month-end monthly dates remain anchored to the original first due date.
 
-- A validated disbursement-plan builder now combines an APPROVED application with its active, same-organization product, takes explicit period-count/periods-per-year/first-due-date/time-zone inputs, and returns a quote plus calendar policy for preview. It rejects missing approvals, cross-organization/product mismatches, inactive products, and unsupported frequency/interest-method values. This is still not a disbursement screen and does not post a loan.
+- A validated disbursement-plan builder combines an APPROVED application with its active, same-organization product and explicit period-count/periods-per-year/first-due-date/time-zone inputs. The Android flow invokes it, previews the approved principal and policy inputs, then persists the loan, generated installments, application state, and outbox event in one Room transaction.
+- The legacy `installmentAmountPoisha` field currently stores the first installment's amount as a compatibility value; it must not be interpreted as a fixed amount for variable schedules and should be redesigned in a future migration.
 - The Room disbursement DAO now checks approved principal equality, organization/branch scope, sequential installment numbers, and strictly increasing due dates before saving a loan schedule.
-- These pieces are domain/data foundations; the user-facing disbursement workflow and journal posting are still not implemented.
+- Disbursement journal posting is still not implemented.
 - Installment allocation, partial-payment allocation, overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
 - A repayment currently changes the loan outstanding principal, but it is not yet allocated across installment principal, interest, fees, or penalties.
 - No double-entry accounting journal is posted for disbursement or collection.
