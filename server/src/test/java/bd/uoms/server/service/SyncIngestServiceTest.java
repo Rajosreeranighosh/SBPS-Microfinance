@@ -44,6 +44,42 @@ class SyncIngestServiceTest {
     }
 
     @Test
+    void appliesSavingsDepositWithBusinessIdempotencyAndBalancedJournal() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID transactionId = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+            .thenReturn(true, true, true);
+        when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
+            .thenReturn(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(
+            java.util.Map.of("balance_paisa", 5000L, "branch_id", branch,
+                "member_id", member, "minimum_balance_paisa", 1000L));
+        var payload = new ObjectMapper().createObjectNode()
+            .put("id", transactionId.toString())
+            .put("accountId", accountId.toString())
+            .put("memberId", member.toString())
+            .put("transactionType", "DEPOSIT")
+            .put("amountPoisha", 2000L)
+            .put("idempotencyKey", "SAVINGS-DEP-001");
+        SyncEventRequest event = new SyncEventRequest(
+            UUID.randomUUID(), device, org, branch, "SAVINGS_ACCOUNT", accountId,
+            "SAVINGS_DEPOSIT", 1, Instant.now(), payload
+        );
+
+        SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
+            new SyncBatchRequest(List.of(event)));
+
+        assertEquals("APPLIED", response.results().get(0).status());
+        verify(jdbc, times(8)).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void appliesMemberMasterDataOnlyAfterSchemaAndBranchValidation() throws Exception {
         UUID org = UUID.randomUUID();
         UUID user = UUID.randomUUID();
