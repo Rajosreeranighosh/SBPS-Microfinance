@@ -2,6 +2,8 @@ package bd.uoms.app.data
 
 import android.content.Context
 import androidx.room.Dao
+import androidx.room.Embedded
+import androidx.room.Relation
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
@@ -1027,6 +1029,12 @@ data class LedgerJournalLineEntity(
     val debitPoisha: Long, val creditPoisha: Long
 )
 
+data class LedgerJournalEntryWithLines(
+    @Embedded val entry: LedgerJournalEntryEntity,
+    @Relation(parentColumn = "id", entityColumn = "journalEntryId")
+    val lines: List<LedgerJournalLineEntity>
+)
+
 @Dao
 interface GeneralLedgerDao {
     @Query("SELECT * FROM ledger_account_heads WHERE organizationId = :org AND isActive = 1 ORDER BY code")
@@ -1034,6 +1042,11 @@ interface GeneralLedgerDao {
 
     @Query("SELECT * FROM ledger_journal_entries WHERE organizationId = :org AND branchId = :branch AND status = 'POSTED' AND occurredAtEpochMs >= :start AND occurredAtEpochMs < :end ORDER BY occurredAtEpochMs, id")
     fun observeJournalEntries(org: String, branch: String, start: Long, end: Long): Flow<List<LedgerJournalEntryEntity>>
+
+    /** All posted history before the exclusive cutoff, required for opening balances and balance sheets. */
+    @Transaction
+    @Query("SELECT * FROM ledger_journal_entries WHERE organizationId = :org AND branchId = :branch AND status = 'POSTED' AND occurredAtEpochMs < :endExclusive ORDER BY occurredAtEpochMs, id")
+    fun observePostedEntriesWithLinesThrough(org: String, branch: String, endExclusive: Long): Flow<List<LedgerJournalEntryWithLines>>
 
     @Query("SELECT * FROM ledger_journal_lines WHERE organizationId = :org AND branchId = :branch AND accountHeadId = :account AND occurredAtEpochMs >= :start AND occurredAtEpochMs < :end ORDER BY occurredAtEpochMs, journalEntryId")
     fun observeAccountLedgerLines(org: String, branch: String, account: String, start: Long, end: Long): Flow<List<LedgerJournalLineEntity>>
