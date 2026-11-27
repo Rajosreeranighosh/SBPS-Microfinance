@@ -59,11 +59,11 @@ class RepaymentAllocationPlannerTest {
 
     @Test fun partiallyPaidInstallmentUsesOnlyRemainingComponentBalances() {
         val plan = RepaymentAllocationPlanner.plan(
-            250, 100, listOf(item(principalPaid = 100, interestPaid = 50)),
+            350, 100, listOf(item(principalPaid = 100, interestPaid = 50)),
             RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL)
         )
-        assertEquals(250L, plan.allocatedPoisha)
-        assertEquals(250L, plan.allocations.single().totalPoisha)
+        assertEquals(350L, plan.allocatedPoisha)
+        assertEquals(350L, plan.allocations.single().totalPoisha)
         assertEquals(150L, plan.allocations.single().interestPoisha)
         assertEquals(100L, plan.allocations.single().principalPoisha)
     }
