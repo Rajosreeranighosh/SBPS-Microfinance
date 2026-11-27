@@ -616,6 +616,7 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                                     leadingContent = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) }
                                 )
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = { selectedAccount = a; amount = ""; dialog = "HISTORY" }) { Text(if (bengali) "ইতিহাস" else "History") }
                                     TextButton(onClick = { selectedAccount = a; amount = ""; dialog = "DEPOSIT" }) { Text(if (bengali) "জমা" else "Deposit") }
                                     TextButton(onClick = { selectedAccount = a; amount = ""; dialog = "WITHDRAWAL" }) { Text(if (bengali) "উত্তোলন" else "Withdraw") }
                                 }
@@ -627,7 +628,9 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
         }
     }
 
-    if (dialog.isNotEmpty()) {
+    if (dialog == "HISTORY" && selectedAccount != null) {
+        SavingsHistoryDialog(account = selectedAccount!!, bengali = bengali, onDismiss = { dialog = ""; reset() })
+    } else if (dialog.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { dialog = ""; reset() },
             title = {
@@ -720,6 +723,44 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { dialog = ""; reset() }) { Text(if (bengali) "বাতিল" else "Cancel") } }
         )
     }
+}
+
+
+@Composable
+private fun SavingsHistoryDialog(account: SavingsAccountEntity, bengali: Boolean, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val db = remember { LocalDatabase.get(context) }
+    val transactions by db.savingsDao().observeTransactions(account.id).collectAsState(initial = emptyList())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (bengali) "হিসাবের লেনদেন" else "Account transactions") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp)) {
+                Text("${account.accountNumber} • ${if (bengali) "বর্তমান স্থিতি" else "Balance"} ৳ ${"%.2f".format(account.balancePoisha / 100.0)}")
+                Spacer(Modifier.height(8.dp))
+                if (transactions.isEmpty()) {
+                    Text(if (bengali) "এখনও কোনো লেনদেন নেই।" else "No transactions recorded yet.")
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(transactions, key = { it.id }) { tx ->
+                            ListItem(
+                                headlineContent = { Text(if (tx.transactionType == "DEPOSIT") if (bengali) "জমা" else "Deposit" else if (bengali) "উত্তোলন" else "Withdrawal") },
+                                supportingContent = { Text(java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(tx.occurredAtEpochMs))) },
+                                trailingContent = {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("৳ ${"%.2f".format(tx.amountPoisha / 100.0)}")
+                                        Text(if (bengali) "স্থিতি" else "Balance", style = MaterialTheme.typography.labelSmall)
+                                        Text("৳ ${"%.2f".format(tx.balanceAfterPoisha / 100.0)}", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(if (bengali) "বন্ধ" else "Close") } }
+    )
 }
 
 @Composable
