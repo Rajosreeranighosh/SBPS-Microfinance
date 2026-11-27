@@ -66,7 +66,7 @@ class SyncIngestServiceTest {
             new SyncBatchRequest(List.of(event)));
 
         assertEquals("APPLIED", response.results().get(0).status());
-        verify(jdbc, times(3)).update(anyString(), any(Object[].class));
+        verify(jdbc, times(4)).update(anyString(), any(Object[].class));
     }
 
     @Test
