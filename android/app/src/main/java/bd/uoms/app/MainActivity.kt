@@ -1199,6 +1199,7 @@ private fun LoanCollectionsPanel(
     var cashMovementError by remember { mutableStateOf<String?>(null) }
     var cashMovementMenu by remember { mutableStateOf(false) }
     var transferDestinationBranch by remember { mutableStateOf("") }
+    var isPostingCashMovement by remember { mutableStateOf(false) }
     var loanMenu by remember { mutableStateOf(false) }
     var amountText by remember { mutableStateOf("") }
     var componentOrder by remember { mutableStateOf<RepaymentComponentOrder?>(null) }
@@ -1354,11 +1355,12 @@ private fun LoanCollectionsPanel(
                         (cashMovementAmount.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
                     }.getOrNull()
                     Button(
-                        enabled = movementPoisha != null && movementPoisha > 0 &&
+                        enabled = !isPostingCashMovement && movementPoisha != null && movementPoisha > 0 &&
                             cashMovementDescription.isNotBlank() &&
                             (cashMovementType != "TRANSFER" || transferDestinationBranch.isNotBlank()),
                         onClick = {
                             val amount = movementPoisha ?: return@Button
+                            isPostingCashMovement = true
                             scope.launch {
                                 cashMovementError = null
                                 runCatching {
@@ -1426,6 +1428,7 @@ private fun LoanCollectionsPanel(
                                     cashMovementReference = ""
                                     transferDestinationBranch = ""
                                 }.onFailure { cashMovementError = it.message ?: "Unable to save cash movement" }
+                                    .also { isPostingCashMovement = false }
                             }
                         }
                     ) { Text(if (bengali) "নগদ লেনদেন সংরক্ষণ" else "Save cash movement") }
