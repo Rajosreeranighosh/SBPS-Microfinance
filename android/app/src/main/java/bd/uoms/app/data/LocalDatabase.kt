@@ -332,12 +332,238 @@ interface SavingsDao {
     }
 }
 
+
+@Entity(
+    tableName = "loan_products",
+    indices = [Index(value = ["organizationId", "code"], unique = true)]
+)
+data class LoanProductEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val code: String,
+    val nameBn: String,
+    val nameEn: String?,
+    val annualRateBasisPoints: Int,
+    val termMonths: Int,
+    val repaymentFrequency: String = "WEEKLY",
+    val interestMethod: String = "FLAT",
+    val status: String = "ACTIVE",
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "loan_applications",
+    indices = [
+        Index(value = ["organizationId", "applicationNumber"], unique = true),
+        Index(value = ["organizationId", "memberId", "status"])
+    ]
+)
+data class LoanApplicationEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val memberId: String,
+    val productId: String,
+    val applicationNumber: String,
+    val requestedPrincipalPoisha: Long,
+    val requestedTermMonths: Int,
+    val status: String = "PENDING",
+    val approvedPrincipalPoisha: Long? = null,
+    val reviewedAtEpochMs: Long? = null,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "loans",
+    indices = [
+        Index(value = ["organizationId", "loanNumber"], unique = true),
+        Index(value = ["organizationId", "memberId", "status"])
+    ]
+)
+data class LoanEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val memberId: String,
+    val productId: String,
+    val applicationId: String,
+    val loanNumber: String,
+    val principalPoisha: Long,
+    val outstandingPoisha: Long,
+    val installmentAmountPoisha: Long,
+    val termMonths: Int,
+    val status: String = "DISBURSED",
+    val disbursedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "loan_installments",
+    indices = [
+        Index(value = ["loanId", "installmentNumber"], unique = true),
+        Index(value = ["organizationId", "dueAtEpochMs", "status"])
+    ]
+)
+data class LoanInstallmentEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val loanId: String,
+    val installmentNumber: Int,
+    val dueAtEpochMs: Long,
+    val dueAmountPoisha: Long,
+    val paidAmountPoisha: Long = 0,
+    val status: String = "DUE"
+)
+
+@Entity(
+    tableName = "loan_repayments",
+    indices = [
+        Index(value = ["organizationId", "idempotencyKey"], unique = true),
+        Index(value = ["loanId", "occurredAtEpochMs"])
+    ]
+)
+data class LoanRepaymentEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val loanId: String,
+    val memberId: String,
+    val amountPoisha: Long,
+    val outstandingAfterPoisha: Long,
+    val idempotencyKey: String = UUID.randomUUID().toString(),
+    val occurredAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface LoanDao {
+    @Query("SELECT * FROM loan_products WHERE organizationId = :organizationId ORDER BY code")
+    fun observeProducts(organizationId: String): Flow<List<LoanProductEntity>>
+
+    @Query("SELECT * FROM loan_applications WHERE organizationId = :organizationId ORDER BY createdAtEpochMs DESC")
+    fun observeApplications(organizationId: String): Flow<List<LoanApplicationEntity>>
+
+    @Query("SELECT * FROM loans WHERE organizationId = :organizationId ORDER BY disbursedAtEpochMs DESC")
+    fun observeLoans(organizationId: String): Flow<List<LoanEntity>>
+
+    @Query("SELECT * FROM loan_installments WHERE loanId = :loanId ORDER BY installmentNumber")
+    fun observeInstallments(loanId: String): Flow<List<LoanInstallmentEntity>>
+
+    @Query("SELECT * FROM loan_repayments WHERE loanId = :loanId ORDER BY occurredAtEpochMs DESC")
+    fun observeRepayments(loanId: String): Flow<List<LoanRepaymentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertProduct(product: LoanProductEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertApplication(application: LoanApplicationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLoan(loan: LoanEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertInstallments(items: List<LoanInstallmentEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRepayment(repayment: LoanRepaymentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutbox(event: OutboxEntity)
+
+    @Query("SELECT * FROM loan_applications WHERE id = :applicationId LIMIT 1")
+    suspend fun applicationById(applicationId: String): LoanApplicationEntity?
+
+    @Query("UPDATE loan_applications SET status = :status, approvedPrincipalPoisha = :approved, reviewedAtEpochMs = :reviewedAt WHERE id = :id AND status = 'PENDING'")
+    suspend fun updateApplicationReview(id: String, status: String, approved: Long?, reviewedAt: Long): Int
+
+    @Query("SELECT * FROM loans WHERE id = :loanId LIMIT 1")
+    suspend fun loanById(loanId: String): LoanEntity?
+
+    @Query("UPDATE loans SET outstandingPoisha = :newOutstanding, status = :newStatus WHERE id = :loanId AND outstandingPoisha = :oldOutstanding AND status = 'DISBURSED'")
+    suspend fun updateOutstanding(loanId: String, oldOutstanding: Long, newOutstanding: Long, newStatus: String): Int
+
+    @Transaction
+    suspend fun createProduct(product: LoanProductEntity, event: OutboxEntity) {
+        require(product.code.isNotBlank() && product.nameBn.isNotBlank())
+        require(product.annualRateBasisPoints >= 0 && product.termMonths > 0)
+        require(product.repaymentFrequency in setOf("WEEKLY", "MONTHLY"))
+        require(product.interestMethod in setOf("FLAT", "REDUCING"))
+        insertProduct(product)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun submitApplication(application: LoanApplicationEntity, event: OutboxEntity) {
+        require(application.applicationNumber.isNotBlank())
+        require(application.requestedPrincipalPoisha > 0 && application.requestedTermMonths > 0)
+        insertApplication(application)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun reviewApplication(applicationId: String, approvedPrincipalPoisha: Long?, event: OutboxEntity) {
+        val application = applicationById(applicationId) ?: error("Application not found")
+        require(application.status == "PENDING") { "Application already reviewed" }
+        val approved = approvedPrincipalPoisha != null
+        if (approved) require(approvedPrincipalPoisha!! in 1..application.requestedPrincipalPoisha) {
+            "Approved amount must be positive and no greater than requested"
+        }
+        check(updateApplicationReview(
+            applicationId, if (approved) "APPROVED" else "REJECTED",
+            approvedPrincipalPoisha, System.currentTimeMillis()
+        ) == 1) { "Application review conflict" }
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun disburseLoan(
+        applicationId: String,
+        loan: LoanEntity,
+        installments: List<LoanInstallmentEntity>,
+        event: OutboxEntity
+    ) {
+        val application = applicationById(applicationId) ?: error("Application not found")
+        require(application.status == "APPROVED") { "Only approved applications can be disbursed" }
+        require(loan.applicationId == applicationId && loan.organizationId == application.organizationId &&
+            loan.branchId == application.branchId && loan.memberId == application.memberId) {
+            "Loan application scope mismatch"
+        }
+        require(loan.principalPoisha > 0 && loan.outstandingPoisha == loan.principalPoisha)
+        require(loan.installmentAmountPoisha > 0 && loan.termMonths > 0)
+        require(installments.isNotEmpty() && installments.all {
+            it.loanId == loan.id && it.organizationId == loan.organizationId &&
+                it.dueAmountPoisha > 0 && it.paidAmountPoisha == 0
+        })
+        insertLoan(loan)
+        insertInstallments(installments)
+        check(updateApplicationReview(applicationId, "DISBURSED", application.approvedPrincipalPoisha, System.currentTimeMillis()) == 1)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun postRepayment(repayment: LoanRepaymentEntity, event: OutboxEntity) {
+        require(repayment.amountPoisha > 0) { "Repayment must be positive" }
+        val loan = loanById(repayment.loanId) ?: error("Loan not found")
+        require(loan.organizationId == repayment.organizationId &&
+            loan.branchId == repayment.branchId && loan.memberId == repayment.memberId) {
+            "Loan scope mismatch"
+        }
+        require(loan.status == "DISBURSED" && repayment.amountPoisha <= loan.outstandingPoisha) {
+            "Repayment exceeds outstanding balance or loan is closed"
+        }
+        val remaining = loan.outstandingPoisha - repayment.amountPoisha
+        check(updateOutstanding(loan.id, loan.outstandingPoisha, remaining,
+            if (remaining == 0L) "CLOSED" else "DISBURSED") == 1) { "Loan balance changed; retry" }
+        insertRepayment(repayment.copy(outstandingAfterPoisha = remaining))
+        insertOutbox(event)
+    }
+}
+
 @Database(
     entities = [
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
-        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, OutboxEntity::class
+        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, OutboxEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -347,6 +573,7 @@ abstract class LocalDatabase : RoomDatabase() {
     abstract fun memberGroupDao(): MemberGroupDao
     abstract fun outboxDao(): OutboxDao
     abstract fun savingsDao(): SavingsDao
+    abstract fun loanDao(): LoanDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -385,6 +612,26 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS loan_products (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, code TEXT NOT NULL, nameBn TEXT NOT NULL, nameEn TEXT, annualRateBasisPoints INTEGER NOT NULL, termMonths INTEGER NOT NULL, repaymentFrequency TEXT NOT NULL, interestMethod TEXT NOT NULL, status TEXT NOT NULL, updatedAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_loan_products_organizationId_code ON loan_products(organizationId, code)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS loan_applications (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, memberId TEXT NOT NULL, productId TEXT NOT NULL, applicationNumber TEXT NOT NULL, requestedPrincipalPoisha INTEGER NOT NULL, requestedTermMonths INTEGER NOT NULL, status TEXT NOT NULL, approvedPrincipalPoisha INTEGER, reviewedAtEpochMs INTEGER, createdAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_loan_applications_organizationId_applicationNumber ON loan_applications(organizationId, applicationNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loan_applications_organizationId_memberId_status ON loan_applications(organizationId, memberId, status)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS loans (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, memberId TEXT NOT NULL, productId TEXT NOT NULL, applicationId TEXT NOT NULL, loanNumber TEXT NOT NULL, principalPoisha INTEGER NOT NULL, outstandingPoisha INTEGER NOT NULL, installmentAmountPoisha INTEGER NOT NULL, termMonths INTEGER NOT NULL, status TEXT NOT NULL, disbursedAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_loans_organizationId_loanNumber ON loans(organizationId, loanNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loans_organizationId_memberId_status ON loans(organizationId, memberId, status)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS loan_installments (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, loanId TEXT NOT NULL, installmentNumber INTEGER NOT NULL, dueAtEpochMs INTEGER NOT NULL, dueAmountPoisha INTEGER NOT NULL, paidAmountPoisha INTEGER NOT NULL, status TEXT NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_loan_installments_loanId_installmentNumber ON loan_installments(loanId, installmentNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loan_installments_organizationId_dueAtEpochMs_status ON loan_installments(organizationId, dueAtEpochMs, status)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS loan_repayments (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, loanId TEXT NOT NULL, memberId TEXT NOT NULL, amountPoisha INTEGER NOT NULL, outstandingAfterPoisha INTEGER NOT NULL, idempotencyKey TEXT NOT NULL, occurredAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_loan_repayments_organizationId_idempotencyKey ON loan_repayments(organizationId, idempotencyKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loan_repayments_loanId_occurredAtEpochMs ON loan_repayments(loanId, occurredAtEpochMs)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -393,7 +640,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
             }
     }
 }
