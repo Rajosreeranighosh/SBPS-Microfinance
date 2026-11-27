@@ -749,6 +749,9 @@ interface LoanDao {
     @Query("UPDATE loan_applications SET status = :status, approvedPrincipalPoisha = :approved, reviewedAtEpochMs = :reviewedAt WHERE id = :id AND status = 'PENDING'")
     suspend fun updateApplicationReview(id: String, status: String, approved: Long?, reviewedAt: Long): Int
 
+    @Query("UPDATE loan_applications SET status = 'DISBURSED' WHERE id = :id AND status = 'APPROVED'")
+    suspend fun markApplicationDisbursed(id: String): Int
+
     @Query("SELECT * FROM loan_repayments WHERE organizationId = :organizationId AND idempotencyKey = :key LIMIT 1")
     suspend fun repaymentByIdempotencyKey(organizationId: String, key: String): LoanRepaymentEntity?
 
@@ -859,7 +862,7 @@ interface LoanDao {
         insertLoan(loan)
         insertInstallments(installments)
         insertCashMovement(disbursementCashMovement)
-        check(updateApplicationReview(applicationId, "DISBURSED", application.approvedPrincipalPoisha, System.currentTimeMillis()) == 1)
+        check(markApplicationDisbursed(applicationId) == 1)
         insertOutbox(event)
     }
 
