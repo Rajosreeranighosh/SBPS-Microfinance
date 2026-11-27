@@ -222,11 +222,11 @@ public class SyncIngestService {
             INSERT INTO server_loans
               (organization_id,id,branch_id,member_id,product_id,application_id,disbursement_event_id,
                loan_number,principal_paisa,installment_amount_paisa,total_interest_paisa,total_due_paisa,
-               outstanding_paisa,disbursed_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               outstanding_paisa,principal_outstanding_paisa,interest_outstanding_paisa,disbursed_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, event.organizationId(), loanId, branchId, memberId, productId, applicationId,
             event.eventId(), loanNumber, principal, installmentAmount, totalInterest, totalDue,
-            totalDue, Timestamp.from(event.occurredAt()));
+            totalDue, principal, totalInterest, Timestamp.from(event.occurredAt()));
         for (ScheduleRow row : rows) {
             jdbc.update("""
                 INSERT INTO server_loan_installments
