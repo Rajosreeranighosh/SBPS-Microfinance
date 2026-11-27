@@ -1,0 +1,61 @@
+package bd.uoms.app.domain
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class GeneralLedgerReportsTest {
+    private val cash = AccountHead("cash", "1000", "নগদ", "Cash", AccountClass.ASSET, NormalSide.DEBIT, true)
+    private val capital = AccountHead("capital", "3000", "মূলধন", "Capital", AccountClass.EQUITY, NormalSide.CREDIT)
+    private val serviceIncome = AccountHead("income", "4000", "আয়", "Service income", AccountClass.INCOME, NormalSide.CREDIT)
+    private val rent = AccountHead("rent", "5000", "ভাড়া", "Rent expense", AccountClass.EXPENSE, NormalSide.DEBIT)
+    private val accounts = listOf(cash, capital, serviceIncome, rent)
+    private val entries = listOf(
+        PostedJournalEntry("opening", "org", "branch", 10, "OPEN", "Opening capital",
+            listOf(JournalLine("cash", 100_000, 0), JournalLine("capital", 0, 100_000))),
+        PostedJournalEntry("income-1", "org", "branch", 20, "R-1", "Cash receipt",
+            listOf(JournalLine("cash", 20_000, 0), JournalLine("income", 0, 20_000))),
+        PostedJournalEntry("rent-1", "org", "branch", 30, "P-1", "Rent paid",
+            listOf(JournalLine("rent", 5_000, 0), JournalLine("cash", 0, 5_000)))
+    )
+
+    @Test fun dateRangeLedgerShowsOpeningMovementAndClosing() {
+        val report = GeneralLedgerReports.accountLedger(cash, entries, LedgerDateRange(20, 31))
+        assertEquals(100_000L, report.openingBalancePoisha)
+        assertEquals(20_000L, report.totalDebitPoisha)
+        assertEquals(5_000L, report.totalCreditPoisha)
+        assertEquals(115_000L, report.closingBalancePoisha)
+        assertEquals(2, report.movements.size)
+    }
+
+    @Test fun incomeExpenseAndReceivePaymentReportsAreDateScoped() {
+        val range = LedgerDateRange(20, 31)
+        val result = GeneralLedgerReports.incomeExpenses(accounts, entries, range)
+        assertEquals(20_000L, result.totalIncomePoisha)
+        assertEquals(5_000L, result.totalExpensePoisha)
+        assertEquals(15_000L, result.surplusOrDeficitPoisha)
+        val cashReport = GeneralLedgerReports.receivePayments(accounts, entries, range)
+        assertEquals(20_000L, cashReport.totalReceiptsPoisha)
+        assertEquals(5_000L, cashReport.totalPaymentsPoisha)
+    }
+
+    @Test fun balanceSheetIncludesCumulativeSurplusAndBalances() {
+        val report = GeneralLedgerReports.balanceSheet(accounts, entries, 31)
+        assertEquals(115_000L, report.totalAssetsPoisha)
+        assertEquals(100_000L, report.totalLiabilitiesAndEquityPoisha - report.retainedSurplusPoisha)
+        assertEquals(15_000L, report.retainedSurplusPoisha)
+        assertTrue(report.isBalanced)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun unbalancedJournalEntryIsRejected() {
+        GeneralLedgerReports.validatePostedEntry(
+            PostedJournalEntry("bad", "org", "branch", 1, "X", "bad",
+                listOf(JournalLine("cash", 100, 0), JournalLine("capital", 0, 90)))
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun dateRangeMustBePositive() {
+        LedgerDateRange(10, 10)
+    }
+}
