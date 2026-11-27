@@ -37,6 +37,37 @@ class GeneralLedgerReportsTest {
     }
 
     @Test
+    fun interBranchReconciliationExcludesCancelledTransfersFromOutstandingTotals() {
+        val report = InterBranchTransferReconciliation.calculate(listOf(
+            InterBranchTransferMovement("T-CANCEL", "A", "TRANSFER_OUT", 9000, 1),
+            InterBranchTransferMovement("T-CANCEL", "A", "TRANSFER_CANCEL", 9000, 2),
+            InterBranchTransferMovement("T-OPEN", "A", "TRANSFER_OUT", 4000, 3),
+            InterBranchTransferMovement("T-DONE", "A", "TRANSFER_OUT", 2000, 4),
+            InterBranchTransferMovement("T-DONE", "B", "TRANSFER_IN", 2000, 5)
+        ))
+        assertEquals(6000L, report.totalSentPoisha)
+        assertEquals(2000L, report.totalReceivedPoisha)
+        assertEquals(4000L, report.outstandingPoisha)
+        assertEquals(1, report.matchedCount)
+        assertEquals(1, report.cancelledCount)
+        assertEquals(1, report.exceptionCount)
+        val cancelled = report.rows.single { it.transferId == "T-CANCEL" }
+        assertEquals(InterBranchTransferStatus.CANCELLED, cancelled.status)
+        assertEquals(9000L, cancelled.cancelledPoisha)
+    }
+
+    @Test
+    fun interBranchReconciliationFlagsCancellationAmountMismatch() {
+        val report = InterBranchTransferReconciliation.calculate(listOf(
+            InterBranchTransferMovement("T-BAD-CANCEL", "A", "TRANSFER_OUT", 9000, 1),
+            InterBranchTransferMovement("T-BAD-CANCEL", "A", "TRANSFER_CANCEL", 8000, 2)
+        ))
+        assertEquals(InterBranchTransferStatus.AMOUNT_MISMATCH, report.rows.single().status)
+        assertEquals(1, report.exceptionCount)
+        assertEquals(9000L, report.outstandingPoisha)
+    }
+
+    @Test
     fun interBranchReconciliationFlagsDuplicateRecords() {
         val report = InterBranchTransferReconciliation.calculate(listOf(
             InterBranchTransferMovement("T4", "A", "TRANSFER_OUT", 1000, 1),
