@@ -528,11 +528,22 @@ interface LoanDao {
             "Loan application scope mismatch"
         }
         require(loan.principalPoisha > 0 && loan.outstandingPoisha == loan.principalPoisha)
+        require(application.approvedPrincipalPoisha == loan.principalPoisha) {
+            "Disbursed principal must equal the approved principal"
+        }
         require(loan.installmentAmountPoisha > 0 && loan.termMonths > 0)
         require(installments.isNotEmpty() && installments.all {
             it.loanId == loan.id && it.organizationId == loan.organizationId &&
-                it.dueAmountPoisha > 0 && it.paidAmountPoisha == 0L
+                it.branchId == loan.branchId && it.dueAmountPoisha > 0 &&
+                it.paidAmountPoisha == 0L && it.status == "DUE"
         })
+        require(installments.map { it.installmentNumber } == (1..installments.size).toList()) {
+            "Installment numbers must be sequential from one"
+        }
+        require(installments.zipWithNext().all { (first, second) ->
+            second.dueAtEpochMs > first.dueAtEpochMs
+        }) { "Installment due dates must be strictly increasing" }
+        installments.fold(0L) { total, item -> Math.addExact(total, item.dueAmountPoisha) }
         insertLoan(loan)
         insertInstallments(installments)
         check(updateApplicationReview(applicationId, "DISBURSED", application.approvedPrincipalPoisha, System.currentTimeMillis()) == 1)
