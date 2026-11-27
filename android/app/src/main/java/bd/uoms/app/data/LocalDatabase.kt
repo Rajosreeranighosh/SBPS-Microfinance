@@ -515,7 +515,8 @@ data class BranchCashMovementSummary(
     val bankDepositsPoisha: Long,
     val bankWithdrawalsPoisha: Long,
     val transferInsPoisha: Long,
-    val transferOutsPoisha: Long
+    val transferOutsPoisha: Long,
+    val loanDisbursementsPoisha: Long
 )
 
 data class FieldOfficerCollectionSummary(
@@ -569,7 +570,12 @@ interface LoanDao {
             WHERE organizationId = :organizationId AND branchId = :branchId
               AND movementType = 'TRANSFER_OUT'
               AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
-              AS transferOutsPoisha
+              AS transferOutsPoisha,
+          COALESCE((SELECT SUM(amountPoisha) FROM branch_cash_movements
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND movementType = 'LOAN_DISBURSEMENT'
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS loanDisbursementsPoisha
     """)
     fun observeBranchCashMovements(
         organizationId: String, branchId: String, startEpochMs: Long, endEpochMs: Long
@@ -654,14 +660,14 @@ interface LoanDao {
         require(closing.loanCollectionsPoisha >= 0 && closing.savingsDepositsPoisha >= 0 &&
             closing.savingsWithdrawalsPoisha >= 0 && closing.expensesPoisha >= 0 &&
             closing.bankDepositsPoisha >= 0 && closing.bankWithdrawalsPoisha >= 0)
-        require(closing.transferInsPoisha >= 0 && closing.transferOutsPoisha >= 0)
+        require(closing.transferInsPoisha >= 0 && closing.transferOutsPoisha >= 0 && closing.loanDisbursementsPoisha >= 0)
         val cashIn = Math.addExact(
             Math.addExact(Math.addExact(closing.loanCollectionsPoisha, closing.savingsDepositsPoisha),
                 closing.bankWithdrawalsPoisha), closing.transferInsPoisha
         )
         val cashOut = Math.addExact(
             Math.addExact(closing.savingsWithdrawalsPoisha, closing.expensesPoisha),
-            Math.addExact(closing.bankDepositsPoisha, closing.transferOutsPoisha)
+            Math.addExact(Math.addExact(closing.bankDepositsPoisha, closing.transferOutsPoisha), closing.loanDisbursementsPoisha)
         )
         val expected = Math.addExact(closing.openingCashPoisha, Math.subtractExact(cashIn, cashOut))
         require(expected == closing.expectedClosingPoisha)
@@ -834,8 +840,25 @@ interface LoanDao {
             second.dueAtEpochMs > first.dueAtEpochMs
         }) { "Installment due dates must be strictly increasing" }
         installments.fold(0L) { total, item -> Math.addExact(total, item.dueAmountPoisha) }
+        val disbursementCashMovement = BranchCashMovementEntity(
+            id = "loan-disbursement-${loan.id}",
+            organizationId = loan.organizationId,
+            branchId = loan.branchId,
+            movementType = "LOAN_DISBURSEMENT",
+            amountPoisha = loan.principalPoisha,
+            description = "Loan disbursement ${loan.loanNumber}",
+            counterparty = loan.memberId,
+            referenceNumber = loan.loanNumber,
+            idempotencyKey = "loan-disbursement:${loan.id}",
+            occurredAtEpochMs = loan.disbursedAtEpochMs
+        )
+        require(event.organizationId == loan.organizationId && event.aggregateType == "LOAN" &&
+            event.aggregateId == loan.id && event.eventType == "LOAN_DISBURSED") {
+            "Loan disbursement outbox scope mismatch"
+        }
         insertLoan(loan)
         insertInstallments(installments)
+        insertCashMovement(disbursementCashMovement)
         check(updateApplicationReview(applicationId, "DISBURSED", application.approvedPrincipalPoisha, System.currentTimeMillis()) == 1)
         insertOutbox(event)
     }
@@ -973,7 +996,7 @@ interface LoanDao {
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, OutboxEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1136,6 +1159,12 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE branch_cash_day_closings ADD COLUMN loanDisbursementsPoisha INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -1144,7 +1173,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12).build().also { INSTANCE = it }
             }
     }
 }
