@@ -64,7 +64,7 @@ public class SyncIngestService {
                 SELECT EXISTS (
                   SELECT 1 FROM sync_event_schemas
                   WHERE event_type=? AND aggregate_type=? AND schema_version=? AND enabled=TRUE
-                    AND (?::jsonb) ?& required_payload_fields
+                    AND jsonb_exists_all(?::jsonb, required_payload_fields)
                 )
                 """, Boolean.class, event.eventType(), event.aggregateType(), event.schemaVersion(),
                 writeJson(event.payload()));
