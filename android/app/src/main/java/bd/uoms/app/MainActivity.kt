@@ -29,6 +29,7 @@ import bd.uoms.app.data.MemberEntity
 import bd.uoms.app.data.OutboxEntity
 import bd.uoms.app.data.CenterEntity
 import bd.uoms.app.data.FieldOfficerEntity
+import bd.uoms.app.data.BranchCashDayClosingEntity
 import bd.uoms.app.data.MemberGroupEntity
 import bd.uoms.app.data.SavingsProductEntity
 import bd.uoms.app.data.SavingsAccountEntity
@@ -1180,6 +1181,16 @@ private fun LoanCollectionsPanel(
     val officerSummaries by remember(reportStart, reportEnd) {
         dao.observeFieldOfficerCollectionSummary(LOCAL_ORGANIZATION_ID, reportStart, reportEnd)
     }.collectAsState(initial = emptyList())
+    val cashMovements by dao.observeBranchCashMovements(
+        LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportStart, reportEnd
+    ).collectAsState(initial = bd.uoms.app.data.BranchCashMovementSummary(0L, 0L, 0L))
+    val cashClosing by dao.observeCashDayClosing(
+        LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportDate.toString()
+    ).collectAsState(initial = null)
+    var openingCashText by remember { mutableStateOf("") }
+    var countedCashText by remember { mutableStateOf("") }
+    var cashNotes by remember { mutableStateOf("") }
+    var cashError by remember { mutableStateOf<String?>(null) }
     var loanMenu by remember { mutableStateOf(false) }
     var amountText by remember { mutableStateOf("") }
     var componentOrder by remember { mutableStateOf<RepaymentComponentOrder?>(null) }
@@ -1263,6 +1274,94 @@ private fun LoanCollectionsPanel(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+                }
+            }
+        }
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (bengali) "শাখার দৈনিক ক্যাশ মিল" else "Branch daily cash reconciliation",
+                    style = MaterialTheme.typography.titleMedium)
+                Text(reportDate.toString() + " • Asia/Dhaka", style = MaterialTheme.typography.bodySmall)
+                Text((if (bengali) "ঋণ আদায়" else "Loan collections") + ": BDT " +
+                    "%.2f".format(cashMovements.loanCollectionsPoisha / 100.0))
+                Text((if (bengali) "সঞ্চয় জমা" else "Savings deposits") + ": BDT " +
+                    "%.2f".format(cashMovements.savingsDepositsPoisha / 100.0))
+                Text((if (bengali) "সঞ্চয় উত্তোলন" else "Savings withdrawals") + ": BDT " +
+                    "%.2f".format(cashMovements.savingsWithdrawalsPoisha / 100.0))
+                if (cashClosing != null) {
+                    Text((if (bengali) "প্রত্যাশিত সমাপনী" else "Expected closing") + ": BDT " +
+                        "%.2f".format(cashClosing!!.expectedClosingPoisha / 100.0))
+                    Text((if (bengali) "গণনা করা নগদ" else "Counted cash") + ": BDT " +
+                        "%.2f".format(cashClosing!!.countedClosingPoisha / 100.0))
+                    Text((if (bengali) "পার্থক্য" else "Variance") + ": BDT " +
+                        "%.2f".format(cashClosing!!.variancePoisha / 100.0))
+                    Text(if (bengali) "আজকের ক্যাশ ক্লোজ সম্পন্ন।" else "Today's cash day is closed.")
+                } else {
+                    OutlinedTextField(value = openingCashText, onValueChange = { openingCashText = it },
+                        label = { Text(if (bengali) "প্রারম্ভিক নগদ (BDT)" else "Opening cash (BDT)") },
+                        modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = countedCashText, onValueChange = { countedCashText = it },
+                        label = { Text(if (bengali) "গণনা করা সমাপনী নগদ (BDT)" else "Counted closing cash (BDT)") },
+                        modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = cashNotes, onValueChange = { cashNotes = it },
+                        label = { Text(if (bengali) "নোট (ঐচ্ছিক)" else "Notes (optional)") },
+                        modifier = Modifier.fillMaxWidth())
+                    val openingPoisha = runCatching {
+                        (openingCashText.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                    }.getOrNull()
+                    val countedPoisha = runCatching {
+                        (countedCashText.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                    }.getOrNull()
+                    val expectedPoisha = openingPoisha?.let {
+                        runCatching {
+                            Math.subtractExact(Math.addExact(it,
+                                Math.addExact(cashMovements.loanCollectionsPoisha, cashMovements.savingsDepositsPoisha)),
+                                cashMovements.savingsWithdrawalsPoisha)
+                        }.getOrNull()
+                    }
+                    val variancePoisha = if (expectedPoisha != null && countedPoisha != null)
+                        runCatching { Math.subtractExact(countedPoisha, expectedPoisha) }.getOrNull() else null
+                    Text(if (expectedPoisha != null) {
+                        (if (bengali) "প্রত্যাশিত নগদ" else "Expected cash") + ": BDT " +
+                            "%.2f".format(expectedPoisha / 100.0)
+                    } else if (bengali) "প্রারম্ভিক নগদ লিখুন" else "Enter opening cash to calculate expected cash")
+                    if (variancePoisha != null) {
+                        Text((if (bengali) "নগদ পার্থক্য" else "Cash variance") + ": BDT " +
+                            "%.2f".format(variancePoisha / 100.0))
+                    }
+                    cashError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Button(
+                        enabled = openingPoisha != null && openingPoisha >= 0 &&
+                            countedPoisha != null && countedPoisha >= 0 && expectedPoisha != null && variancePoisha != null,
+                        onClick = {
+                            val opening = openingPoisha!!
+                            val counted = countedPoisha!!
+                            val expected = expectedPoisha!!
+                            val variance = variancePoisha!!
+                            scope.launch {
+                                cashError = null
+                                runCatching {
+                                    dao.closeBranchCashDay(BranchCashDayClosingEntity(
+                                        organizationId = LOCAL_ORGANIZATION_ID,
+                                        branchId = LOCAL_BRANCH_ID,
+                                        businessDate = reportDate.toString(),
+                                        openingCashPoisha = opening,
+                                        loanCollectionsPoisha = cashMovements.loanCollectionsPoisha,
+                                        savingsDepositsPoisha = cashMovements.savingsDepositsPoisha,
+                                        savingsWithdrawalsPoisha = cashMovements.savingsWithdrawalsPoisha,
+                                        expectedClosingPoisha = expected,
+                                        countedClosingPoisha = counted,
+                                        variancePoisha = variance,
+                                        notes = cashNotes.takeIf { it.isNotBlank() }
+                                    ))
+                                }.onFailure { cashError = it.message ?: "Cash closing failed" }
+                            }
+                        }
+                    ) { Text(if (bengali) "দিনের ক্যাশ ক্লোজ করুন" else "Close cash day") }
+                    Text(if (bengali)
+                        "এই হিসাব কেবল নথিভুক্ত ঋণ আদায় ও সঞ্চয় লেনদেন ধরে; অন্যান্য নগদ প্রবাহ যোগ না করলে পার্থক্য তৈরি হবে।"
+                        else "This calculation includes recorded loan collections and savings transactions only. Add other cash movements before treating it as a complete cashbook.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
