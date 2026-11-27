@@ -206,6 +206,132 @@ interface OutboxDao {
     suspend fun recordFailure(eventId: String, error: String)
 }
 
+@Entity(
+    tableName = "savings_products",
+    indices = [Index(value = ["organizationId", "code"], unique = true)]
+)
+data class SavingsProductEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val code: String,
+    val nameBn: String,
+    val nameEn: String?,
+    val minimumBalancePoisha: Long,
+    val annualRateBasisPoints: Int,
+    val status: String = "ACTIVE",
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "savings_accounts",
+    indices = [
+        Index(value = ["organizationId", "accountNumber"], unique = true),
+        Index(value = ["organizationId", "memberId"])
+    ]
+)
+data class SavingsAccountEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val memberId: String,
+    val productId: String,
+    val accountNumber: String,
+    val balancePoisha: Long = 0,
+    val status: String = "ACTIVE",
+    val openedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "savings_transactions",
+    indices = [
+        Index(value = ["organizationId", "idempotencyKey"], unique = true),
+        Index(value = ["accountId", "occurredAtEpochMs"])
+    ]
+)
+data class SavingsTransactionEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val accountId: String,
+    val memberId: String,
+    val transactionType: String,
+    val amountPoisha: Long,
+    val balanceAfterPoisha: Long,
+    val idempotencyKey: String = UUID.randomUUID().toString(),
+    val occurredAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface SavingsDao {
+    @Query("SELECT * FROM savings_products WHERE organizationId = :organizationId ORDER BY code")
+    fun observeProducts(organizationId: String): Flow<List<SavingsProductEntity>>
+
+    @Query("SELECT * FROM savings_accounts WHERE organizationId = :organizationId ORDER BY accountNumber")
+    fun observeAccounts(organizationId: String): Flow<List<SavingsAccountEntity>>
+
+    @Query("SELECT * FROM savings_transactions WHERE accountId = :accountId ORDER BY occurredAtEpochMs DESC")
+    fun observeTransactions(accountId: String): Flow<List<SavingsTransactionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertProduct(product: SavingsProductEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAccount(account: SavingsAccountEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTransaction(transaction: SavingsTransactionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutbox(event: OutboxEntity)
+
+    @Query("SELECT * FROM savings_accounts WHERE id = :accountId LIMIT 1")
+    suspend fun accountById(accountId: String): SavingsAccountEntity?
+
+    @Query("UPDATE savings_accounts SET balancePoisha = :newBalance WHERE id = :accountId AND balancePoisha = :oldBalance AND status = 'ACTIVE'")
+    suspend fun updateBalance(accountId: String, oldBalance: Long, newBalance: Long): Int
+
+    @Transaction
+    suspend fun createProduct(product: SavingsProductEntity, event: OutboxEntity) {
+        require(product.code.isNotBlank() && product.nameBn.isNotBlank())
+        require(product.minimumBalancePoisha >= 0 && product.annualRateBasisPoints >= 0)
+        insertProduct(product)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun openAccount(account: SavingsAccountEntity, event: OutboxEntity) {
+        require(account.accountNumber.isNotBlank())
+        require(account.balancePoisha >= 0)
+        insertAccount(account)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun postTransaction(
+        transaction: SavingsTransactionEntity,
+        event: OutboxEntity,
+        minimumBalancePoisha: Long
+    ) {
+        require(transaction.amountPoisha > 0) { "Amount must be positive" }
+        require(transaction.transactionType == "DEPOSIT" || transaction.transactionType == "WITHDRAWAL") {
+            "Unsupported transaction type"
+        }
+        val current = accountById(transaction.accountId) ?: error("Account not found")
+        require(current.organizationId == transaction.organizationId &&
+            current.branchId == transaction.branchId &&
+            current.memberId == transaction.memberId) { "Account scope mismatch" }
+        require(current.status == "ACTIVE") { "Account is not active" }
+        val next = when (transaction.transactionType) {
+            "DEPOSIT" -> Math.addExact(current.balancePoisha, transaction.amountPoisha)
+            else -> Math.subtractExact(current.balancePoisha, transaction.amountPoisha)
+        }
+        require(next >= minimumBalancePoisha) { "Minimum balance would be breached" }
+        check(updateBalance(current.id, current.balancePoisha, next) == 1) { "Account balance changed; retry" }
+        insertTransaction(transaction.copy(balanceAfterPoisha = next))
+        insertOutbox(event)
+    }
+}
+
 @Database(
     entities = [
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
