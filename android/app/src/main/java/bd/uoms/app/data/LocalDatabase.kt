@@ -433,6 +433,7 @@ data class LoanRepaymentEntity(
     val receiptNumber: String,
     val organizationId: String,
     val branchId: String,
+    val collectorOfficerId: String? = null,
     val loanId: String,
     val memberId: String,
     val amountPoisha: Long,
@@ -772,7 +773,7 @@ interface LoanDao {
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, OutboxEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -878,6 +879,13 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE loan_repayments ADD COLUMN collectorOfficerId TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loan_repayments_organizationId_collectorOfficerId_occurredAtEpochMs ON loan_repayments(organizationId, collectorOfficerId, occurredAtEpochMs)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -886,7 +894,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { INSTANCE = it }
             }
     }
 }
