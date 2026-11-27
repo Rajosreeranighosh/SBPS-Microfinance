@@ -27,6 +27,7 @@ private data class MappingRole(
 private val MAPPING_ROLES = listOf(
     MappingRole("CASH_OR_BANK", "ASSET", true, "Branch cash account", "শাখার নগদ হিসাব"),
     MappingRole("BANK_ACCOUNT", "ASSET", true, "Bank account", "ব্যাংক হিসাব"),
+    MappingRole("INTER_BRANCH_CLEARING", "ASSET", false, "Inter-branch transfer clearing", "শাখা-আন্তঃ স্থানান্তর সমন্বয়"),
     MappingRole("LOAN_PRINCIPAL_RECEIVABLE", "ASSET", false, "Loan principal receivable", "ঋণের আসল পাওনা"),
     MappingRole("LOAN_INTEREST_INCOME", "INCOME", false, "Loan interest income", "ঋণের সুদ আয়"),
     MappingRole("SAVINGS_LIABILITY", "LIABILITY", false, "Member savings liability", "সদস্য সঞ্চয় দায়"),
@@ -148,8 +149,8 @@ internal fun AccountingMappingsScreen(bengali: Boolean, onBack: () -> Unit) {
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
             Text(
-                if (bengali) "সতর্কতা: খাত সংযোগ সংরক্ষিত হলেও লেনদেনগুলো এখনো স্বয়ংক্রিয়ভাবে জার্নালে পোস্ট হয় না।"
-                else "Note: Configured mappings enable automatic journal posting for loan disbursements, allocated loan repayments, savings deposits/withdrawals, and branch expenses. Other cash/bank movements and inter-branch transfers are not yet journal-integrated. Bank deposits and withdrawals require separate branch-cash and bank-account mappings.",
+                if (bengali) "নোট: আন্তঃশাখা স্থানান্তরের জন্য CASH_OR_BANK ও INTER_BRANCH_CLEARING খাত সংযোগ আবশ্যক। ক্লিয়ারিং খাতটি Asset হবে, Cash/Bank নয়।"
+                else "Note: Automatic journals cover loan disbursements/repayments, savings deposits/withdrawals, expenses, bank movements, and inter-branch transfers. Transfers require CASH_OR_BANK and INTER_BRANCH_CLEARING mappings; the clearing account should be an asset account and must not be marked as cash/bank. Bank movements also require BANK_ACCOUNT.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
