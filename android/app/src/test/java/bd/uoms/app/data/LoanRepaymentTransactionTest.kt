@@ -581,4 +581,44 @@ class LoanRepaymentTransactionTest {
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
     }
 
+    @Test
+    fun accountMappingRequiresCorrectClassAndPersistsOutboxAtomically() = runBlocking {
+        val ledger = database.generalLedgerDao()
+        val cash = LedgerAccountHeadEntity(id = "mapping-cash", organizationId = "org-1",
+            code = "1000", nameBn = "নগদ", nameEn = "Cash", accountClass = "ASSET",
+            normalSide = "DEBIT", isCashOrBank = true)
+        ledger.createAccountHead(cash, OutboxEntity(id = "mapping-head-event", organizationId = "org-1",
+            aggregateType = "ACCOUNT_HEAD", aggregateId = cash.id, eventType = "ACCOUNT_HEAD_CREATED",
+            payloadJson = "{}"))
+        val mapping = LedgerAccountMappingEntity(id = "cash-map", organizationId = "org-1",
+            mappingKey = "CASH_OR_BANK", accountHeadId = cash.id)
+        ledger.saveAccountMapping(mapping, OutboxEntity(id = "mapping-event", organizationId = "org-1",
+            aggregateType = "ACCOUNT_MAPPING", aggregateId = "CASH_OR_BANK",
+            eventType = "ACCOUNT_MAPPING_UPDATED", payloadJson = "{}"))
+        assertEquals(mapping, ledger.findAccountMapping("org-1", "CASH_OR_BANK"))
+        assertEquals(2, database.outboxDao().pending().size)
+    }
+
+    @Test
+    fun accountMappingRejectsWrongClassWithoutSaving() = runBlocking {
+        val ledger = database.generalLedgerDao()
+        val liability = LedgerAccountHeadEntity(id = "mapping-liability", organizationId = "org-1",
+            code = "2000", nameBn = "সঞ্চয়", nameEn = "Savings", accountClass = "LIABILITY",
+            normalSide = "CREDIT")
+        ledger.createAccountHead(liability, OutboxEntity(id = "liability-event", organizationId = "org-1",
+            aggregateType = "ACCOUNT_HEAD", aggregateId = liability.id, eventType = "ACCOUNT_HEAD_CREATED",
+            payloadJson = "{}"))
+        val mapping = LedgerAccountMappingEntity(id = "bad-cash-map", organizationId = "org-1",
+            mappingKey = "CASH_OR_BANK", accountHeadId = liability.id)
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                ledger.saveAccountMapping(mapping, OutboxEntity(id = "bad-map-event", organizationId = "org-1",
+                    aggregateType = "ACCOUNT_MAPPING", aggregateId = "CASH_OR_BANK",
+                    eventType = "ACCOUNT_MAPPING_UPDATED", payloadJson = "{}"))
+            }
+        }
+        assertEquals(null, ledger.findAccountMapping("org-1", "CASH_OR_BANK"))
+        assertEquals(1, database.outboxDao().pending().size)
+    }
+
 }
