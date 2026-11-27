@@ -403,4 +403,57 @@ class LoanRepaymentTransactionTest {
         assertEquals("cash-retry-event", database.outboxDao().pending().first().id)
     }
 
+    @Test
+    fun interBranchCashTransferPostsBothSidesAndOneOutboxEventAtomically() = runBlocking {
+        val transferId = "transfer-001"
+        val source = BranchCashMovementEntity(
+            id = "transfer-out-001", organizationId = "org-1", branchId = "branch-1",
+            movementType = "TRANSFER_OUT", amountPoisha = 50_000,
+            description = "Transfer to branch-2", counterparty = "branch-2",
+            referenceNumber = transferId, idempotencyKey = "$transferId:OUT", occurredAtEpochMs = 300L
+        )
+        val destination = BranchCashMovementEntity(
+            id = "transfer-in-001", organizationId = "org-1", branchId = "branch-2",
+            movementType = "TRANSFER_IN", amountPoisha = 50_000,
+            description = "Transfer from branch-1", counterparty = "branch-1",
+            referenceNumber = transferId, idempotencyKey = "$transferId:IN", occurredAtEpochMs = 300L
+        )
+        val event = OutboxEntity(
+            id = "transfer-event-001", organizationId = "org-1",
+            aggregateType = "BRANCH_CASH_TRANSFER", aggregateId = transferId,
+            eventType = "CASH_TRANSFER_POSTED", payloadJson = "{}"
+        )
+        dao.postCashTransfer(transferId, source, destination, event)
+        dao.postCashTransfer(transferId, source, destination, event)
+        assertEquals(2, database.openHelper.readableDatabase.query(
+            "SELECT COUNT(*) FROM branch_cash_movements WHERE referenceNumber = '$transferId'"
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+        assertEquals("transfer-event-001", database.outboxDao().pending().first().id)
+    }
+
+    @Test
+    fun interBranchTransferRejectsSameBranchWithoutWritingEitherSide() = runBlocking {
+        val transferId = "transfer-same-branch"
+        val source = BranchCashMovementEntity(
+            id = "transfer-out-same", organizationId = "org-1", branchId = "branch-1",
+            movementType = "TRANSFER_OUT", amountPoisha = 100,
+            description = "Invalid transfer", counterparty = null, referenceNumber = transferId,
+            idempotencyKey = "$transferId:OUT", occurredAtEpochMs = 400L
+        )
+        val destination = source.copy(
+            id = "transfer-in-same", movementType = "TRANSFER_IN", idempotencyKey = "$transferId:IN"
+        )
+        val event = OutboxEntity(
+            id = "transfer-event-same", organizationId = "org-1",
+            aggregateType = "BRANCH_CASH_TRANSFER", aggregateId = transferId,
+            eventType = "CASH_TRANSFER_POSTED", payloadJson = "{}"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { dao.postCashTransfer(transferId, source, destination, event) }
+        }
+        assertEquals(0, database.openHelper.readableDatabase.query(
+            "SELECT COUNT(*) FROM branch_cash_movements WHERE referenceNumber = '$transferId'"
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+    }
+
 }
