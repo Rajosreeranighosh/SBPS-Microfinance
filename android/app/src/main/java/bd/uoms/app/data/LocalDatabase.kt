@@ -505,6 +505,28 @@ interface LoanDao {
     @Query("UPDATE loan_applications SET status = :status, approvedPrincipalPoisha = :approved, reviewedAtEpochMs = :reviewedAt WHERE id = :id AND status = 'PENDING'")
     suspend fun updateApplicationReview(id: String, status: String, approved: Long?, reviewedAt: Long): Int
 
+    @Query("SELECT * FROM loan_repayments WHERE organizationId = :organizationId AND idempotencyKey = :key LIMIT 1")
+    suspend fun repaymentByIdempotencyKey(organizationId: String, key: String): LoanRepaymentEntity?
+
+    @Query("SELECT * FROM loan_installments WHERE id = :installmentId AND organizationId = :organizationId AND branchId = :branchId AND loanId = :loanId LIMIT 1")
+    suspend fun installmentByScopedId(installmentId: String, organizationId: String, branchId: String, loanId: String): LoanInstallmentEntity?
+
+    @Query("""UPDATE loan_installments SET
+        principalPaidPoisha = :newPrincipalPaid,
+        interestPaidPoisha = :newInterestPaid,
+        paidAmountPoisha = :newPaid,
+        status = :newStatus
+        WHERE id = :installmentId AND organizationId = :organizationId
+        AND branchId = :branchId AND loanId = :loanId
+        AND principalPaidPoisha = :oldPrincipalPaid
+        AND interestPaidPoisha = :oldInterestPaid
+        AND paidAmountPoisha = :oldPaid""")
+    suspend fun updateInstallmentAllocation(
+        installmentId: String, organizationId: String, branchId: String, loanId: String,
+        oldPrincipalPaid: Long, oldInterestPaid: Long, oldPaid: Long,
+        newPrincipalPaid: Long, newInterestPaid: Long, newPaid: Long, newStatus: String
+    ): Int
+
     @Query("SELECT * FROM loans WHERE id = :loanId LIMIT 1")
     suspend fun loanById(loanId: String): LoanEntity?
 
@@ -580,23 +602,104 @@ interface LoanDao {
         insertOutbox(event)
     }
 
+    /**
+     * Posts a fully allocated collection. The caller must supply an institution-approved
+     * allocation plan; unapplied amounts, fees and penalties are deliberately unsupported.
+     * A duplicate idempotency key is accepted only when it describes the same repayment.
+     */
     @Transaction
-    suspend fun postRepayment(repayment: LoanRepaymentEntity, event: OutboxEntity) {
+    suspend fun postAllocatedRepayment(
+        repayment: LoanRepaymentEntity,
+        allocations: List<LoanRepaymentAllocationEntity>,
+        event: OutboxEntity
+    ) {
         require(repayment.amountPoisha > 0) { "Repayment must be positive" }
+        require(repayment.idempotencyKey.isNotBlank()) { "Idempotency key is required" }
+        val duplicate = repaymentByIdempotencyKey(repayment.organizationId, repayment.idempotencyKey)
+        if (duplicate != null) {
+            require(duplicate.loanId == repayment.loanId &&
+                duplicate.memberId == repayment.memberId &&
+                duplicate.branchId == repayment.branchId &&
+                duplicate.amountPoisha == repayment.amountPoisha) {
+                "Idempotency key was already used for a different repayment"
+            }
+            return
+        }
+
         val loan = loanById(repayment.loanId) ?: error("Loan not found")
         require(loan.organizationId == repayment.organizationId &&
             loan.branchId == repayment.branchId && loan.memberId == repayment.memberId) {
             "Loan scope mismatch"
         }
-        require(loan.status == "DISBURSED" && repayment.amountPoisha <= loan.outstandingPoisha) {
-            "Repayment exceeds outstanding balance or loan is closed"
+        require(loan.status == "DISBURSED") { "Loan is not open for repayment" }
+        require(allocations.isNotEmpty()) { "At least one installment allocation is required" }
+        require(allocations.all {
+            it.organizationId == repayment.organizationId &&
+                it.branchId == repayment.branchId && it.loanId == repayment.loanId &&
+                it.repaymentId == repayment.id && it.principalPoisha >= 0 &&
+                it.interestPoisha >= 0 && (it.principalPoisha > 0 || it.interestPoisha > 0)
+        }) { "Allocation scope or amount is invalid" }
+        require(allocations.map { it.installmentId }.distinct().size == allocations.size) {
+            "Duplicate installment allocation"
         }
-        val remaining = loan.outstandingPoisha - repayment.amountPoisha
+        val allocatedTotal = allocations.fold(0L) { total, item ->
+            Math.addExact(total, Math.addExact(item.principalPoisha, item.interestPoisha))
+        }
+        require(allocatedTotal == repayment.amountPoisha) {
+            "Allocations must exactly equal the collected amount; unapplied funds are not supported"
+        }
+        val principalTotal = allocations.fold(0L) { total, item ->
+            Math.addExact(total, item.principalPoisha)
+        }
+        require(principalTotal <= loan.outstandingPoisha) {
+            "Principal allocation exceeds outstanding principal"
+        }
+
+        allocations.sortedBy { it.installmentNumber }.forEach { allocation ->
+            val installment = installmentByScopedId(
+                allocation.installmentId, repayment.organizationId, repayment.branchId, repayment.loanId
+            ) ?: error("Installment not found in this loan")
+            require(installment.installmentNumber == allocation.installmentNumber) {
+                "Installment number mismatch"
+            }
+            val principalDue = installment.principalDuePoisha
+                ?: error("Legacy installment has no known principal/interest split")
+            val interestDue = installment.interestDuePoisha
+                ?: error("Legacy installment has no known principal/interest split")
+            val principalPaid = installment.principalPaidPoisha
+                ?: error("Legacy installment has no known principal/interest split")
+            val interestPaid = installment.interestPaidPoisha
+                ?: error("Legacy installment has no known principal/interest split")
+            require(principalDue >= 0 && interestDue >= 0 && principalPaid in 0..principalDue &&
+                interestPaid in 0..interestDue) { "Installment component balances are invalid" }
+            require(installment.dueAmountPoisha == Math.addExact(principalDue, interestDue) &&
+                installment.paidAmountPoisha == Math.addExact(principalPaid, interestPaid)) {
+                "Installment aggregate and component balances do not match"
+            }
+            val newPrincipalPaid = Math.addExact(principalPaid, allocation.principalPoisha)
+            val newInterestPaid = Math.addExact(interestPaid, allocation.interestPoisha)
+            require(newPrincipalPaid <= principalDue && newInterestPaid <= interestDue) {
+                "Allocation exceeds remaining installment component balance"
+            }
+            val newPaid = Math.addExact(newPrincipalPaid, newInterestPaid)
+            check(updateInstallmentAllocation(
+                installment.id, repayment.organizationId, repayment.branchId, repayment.loanId,
+                principalPaid, interestPaid, installment.paidAmountPoisha,
+                newPrincipalPaid, newInterestPaid, newPaid,
+                if (newPaid == installment.dueAmountPoisha) "PAID" else "DUE"
+            ) == 1) { "Installment changed; retry collection" }
+        }
+
+        val remaining = loan.outstandingPoisha - principalTotal
         check(updateOutstanding(loan.id, loan.outstandingPoisha, remaining,
-            if (remaining == 0L) "CLOSED" else "DISBURSED") == 1) { "Loan balance changed; retry" }
+            if (remaining == 0L) "CLOSED" else "DISBURSED") == 1) {
+            "Loan balance changed; retry collection"
+        }
         insertRepayment(repayment.copy(outstandingAfterPoisha = remaining))
+        insertRepaymentAllocations(allocations)
         insertOutbox(event)
     }
+
 }
 
 @Database(
