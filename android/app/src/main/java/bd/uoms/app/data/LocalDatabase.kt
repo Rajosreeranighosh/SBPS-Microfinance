@@ -531,7 +531,7 @@ interface LoanDao {
         require(loan.installmentAmountPoisha > 0 && loan.termMonths > 0)
         require(installments.isNotEmpty() && installments.all {
             it.loanId == loan.id && it.organizationId == loan.organizationId &&
-                it.dueAmountPoisha > 0 && it.paidAmountPoisha == 0
+                it.dueAmountPoisha > 0 && it.paidAmountPoisha == 0L
         })
         insertLoan(loan)
         insertInstallments(installments)
