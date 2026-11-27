@@ -195,7 +195,7 @@ data class OutboxEntity(
     val syncStatus: String = "PENDING"
 )
 
-@Entity(tableName = "sync_inbox")
+@Entity(tableName = "sync_inbox", indices = [Index(value = ["branchId", "serverSequence"])])
 data class SyncInboxEntity(
     @PrimaryKey val eventId: String,
     val branchId: String,
