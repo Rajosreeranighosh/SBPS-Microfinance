@@ -371,6 +371,12 @@ interface OutboxDao {
     @Query("UPDATE sync_outbox SET syncStatus = 'REJECTED', lastError = :error WHERE id = :eventId")
     suspend fun markRejected(eventId: String, error: String)
 
+    @Query("UPDATE sync_outbox SET syncStatus = 'AUTH_REQUIRED', lastError = :error WHERE id = :eventId")
+    suspend fun markAuthRequired(eventId: String, error: String)
+
+    @Query("UPDATE sync_outbox SET syncStatus = 'PENDING', lastError = NULL WHERE syncStatus = 'AUTH_REQUIRED'")
+    suspend fun resumeAfterCredentialsUpdated(): Int
+
     @Query("UPDATE sync_outbox SET attempts = attempts + 1, lastError = :error WHERE id = :eventId")
     suspend fun recordFailure(eventId: String, error: String)
 }
@@ -1737,7 +1743,7 @@ interface GeneralLedgerDao {
         MemberEntity::class, MemberKycProfileEntity::class, MemberNomineeEntity::class, MemberKycDocumentEntity::class, MemberKycAuditEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, BranchCashTransferEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1939,6 +1945,12 @@ abstract class LocalDatabase : RoomDatabase() {
         }
 
 
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_outbox_syncStatus_createdAtEpochMs ON sync_outbox(syncStatus, createdAtEpochMs)")
+            }
+        }
+
         private val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sync_outbox ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'PENDING'")
@@ -1967,7 +1979,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18).build().also { INSTANCE = it }
             }
     }
 }
