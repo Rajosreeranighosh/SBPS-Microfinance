@@ -334,6 +334,26 @@ interface SavingsDao {
 
 
 @Entity(
+    tableName = "branch_cash_day_closings",
+    indices = [Index(value = ["organizationId", "branchId", "businessDate"], unique = true)]
+)
+data class BranchCashDayClosingEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val businessDate: String,
+    val openingCashPoisha: Long,
+    val loanCollectionsPoisha: Long,
+    val savingsDepositsPoisha: Long,
+    val savingsWithdrawalsPoisha: Long,
+    val expectedClosingPoisha: Long,
+    val countedClosingPoisha: Long,
+    val variancePoisha: Long,
+    val notes: String?,
+    val closedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
     tableName = "loan_products",
     indices = [Index(value = ["organizationId", "code"], unique = true)]
 )
@@ -773,7 +793,7 @@ interface LoanDao {
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, OutboxEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -886,6 +906,27 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS branch_cash_day_closings (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    organizationId TEXT NOT NULL,
+                    branchId TEXT NOT NULL,
+                    businessDate TEXT NOT NULL,
+                    openingCashPoisha INTEGER NOT NULL,
+                    loanCollectionsPoisha INTEGER NOT NULL,
+                    savingsDepositsPoisha INTEGER NOT NULL,
+                    savingsWithdrawalsPoisha INTEGER NOT NULL,
+                    expectedClosingPoisha INTEGER NOT NULL,
+                    countedClosingPoisha INTEGER NOT NULL,
+                    variancePoisha INTEGER NOT NULL,
+                    notes TEXT,
+                    closedAtEpochMs INTEGER NOT NULL
+                )""")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_branch_cash_day_closings_organizationId_branchId_businessDate ON branch_cash_day_closings(organizationId, branchId, businessDate)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -894,7 +935,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build().also { INSTANCE = it }
             }
     }
 }
