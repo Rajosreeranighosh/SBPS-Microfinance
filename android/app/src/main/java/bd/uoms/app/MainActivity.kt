@@ -335,24 +335,7 @@ private fun MemberManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                         label = { Text(if (bengali) "মোবাইল নম্বর" else "Phone number") },
                         singleLine = true
                     )
-                    if (repayments.isNotEmpty()) {
-                Text(if (bengali) "সাম্প্রতিক আদায়ের রসিদ" else "Recent collection receipts",
-                    style = MaterialTheme.typography.titleSmall)
-                repayments.take(10).forEach { repayment ->
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            Text(repayment.receiptNumber, style = MaterialTheme.typography.titleSmall)
-                            Text("৳ ${"%.2f".format(repayment.amountPoisha / 100.0)} • " +
-                                java.time.Instant.ofEpochMilli(repayment.occurredAtEpochMs)
-                                    .atZone(ZoneId.of("Asia/Dhaka")).toLocalDate().toString())
-                            Text(if (bengali) "ঋণ: ${repayment.loanId}" else "Loan: ${repayment.loanId}",
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             },
             confirmButton = {
                 Button(
@@ -1380,6 +1363,22 @@ private fun LoanCollectionsPanel(
                 ) { Text(if (bengali) "আদায় নিশ্চিত ও সংরক্ষণ" else "Confirm and save collection") }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (repayments.isNotEmpty()) {
+                Text(if (bengali) "সাম্প্রতিক আদায়ের রসিদ" else "Recent collection receipts",
+                    style = MaterialTheme.typography.titleSmall)
+                repayments.take(10).forEach { repayment ->
+                    ElevatedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(repayment.receiptNumber, style = MaterialTheme.typography.titleSmall)
+                            Text("৳ ${"%.2f".format(repayment.amountPoisha / 100.0)} • " +
+                                java.time.Instant.ofEpochMilli(repayment.occurredAtEpochMs)
+                                    .atZone(ZoneId.of("Asia/Dhaka")).toLocalDate().toString())
+                            Text(if (bengali) "ঋণ: ${repayment.loanId}" else "Loan: ${repayment.loanId}",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         }
     }
