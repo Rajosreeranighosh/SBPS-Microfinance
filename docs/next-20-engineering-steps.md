@@ -1,0 +1,39 @@
+# UOMS next 20 engineering steps
+
+This is the execution order for the next UOMS engineering tranche. A step is complete only after its code, migration (if needed), tests and CI evidence are checked. Passing compilation alone does not mean a financial feature is production-ready.
+
+| # | Engineering step | Acceptance condition |
+|---:|---|---|
+| 1 | Durable Android outbox upload | Stable IDs, secure credentials, bounded WorkManager retry and explicit per-event acknowledgement states |
+| 2 | Server authorization and canonical idempotency | Signed claims, active device/membership checks, canonical hashes and mismatch conflicts |
+| 3 | Organization/device bootstrap | Safe profile and branch-role response; no password or secret leakage |
+| 4 | Cursor-based server download | Branch-scoped paging, monotonic cursors and authorization tests |
+| 5 | Android durable download inbox | Room inbox and cursor advance in one transaction; duplicate-safe inserts |
+| 6 | Canonical cross-branch transfer lifecycle | Source initiation/cancellation, destination receipt, row locking and conflict audit |
+| 7 | Identity-provider and device enrollment | Admin-approved device activation, revocation, short-lived access tokens and refresh rotation |
+| 8 | Event schema registry | Typed contracts, compatibility rules, schema upgrades and unknown-event handling |
+| 9 | Master-data synchronization | Members, centers, groups, field officers and product definitions with safe conflict handling |
+| 10 | Loan application/disbursement handlers | Server validation, immutable schedule, duplicate protection and balanced accounting |
+| 11 | Loan repayment processing | Principal/interest allocation validation, advance-payment rules, receipt uniqueness and idempotency |
+| 12 | Savings transaction processing | Deposit/withdrawal balance checks, minimum-balance enforcement and duplicate prevention |
+| 13 | Cash movement and expense processing | Branch cash/bank movements, expense approval rules and daily close validation |
+| 14 | Server double-entry ledger | Immutable journals, account mappings, integer minor units and atomic debit/credit balance checks |
+| 15 | Inter-branch accounting | Source/destination receivable/payable postings, cancellation reversals and reconciliation |
+| 16 | Download merge/application | Idempotent application of remote changes into Room business tables with conflict inbox |
+| 17 | Conflict review and resolution | Bilingual operator UI, audit trail, safe reversal/adjustment workflow and no last-write-wins for money |
+| 18 | KYC privacy and document security | Encrypt sensitive identity data, secure document upload, role-based access and retention policy |
+| 19 | Integration and resilience testing | Multi-device, multi-branch, duplicate, out-of-order, offline, crash/restart, migration and restore tests |
+| 20 | Production operations and release gate | Deployment hardening, monitoring/alerts, backup/restore drills, security review, legal/regulatory review and signed release |
+
+## Current state
+
+Steps 1–6 have implementation in progress or partial coverage in the repository. In particular, the server currently applies branch-transfer lifecycle events, while most other business event types are only durably stored. Steps 7–20 are not complete. The next work should finish and test the current foundations before broadening financial posting.
+
+## Non-negotiable accounting rules
+
+- Money is represented as integer minor units (poisha), never floating point.
+- The server must not silently overwrite financial records.
+- An uploaded event is not a posted journal.
+- Every financial posting must be atomic, balanced and idempotent.
+- Corrections use linked reversals/adjustments, never destructive edits.
+- No real customer funds until the production release gate is satisfied.
