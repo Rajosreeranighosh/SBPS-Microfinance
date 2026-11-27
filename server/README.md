@@ -15,11 +15,12 @@ Java 17 / Spring Boot 3.4 API foundation. Build and run from this directory with
 - Read endpoints require `SCOPE_sync:read`; event ingest requires `SCOPE_sync:write`; device administration requires `SCOPE_devices:admin` plus an active `ORG_ADMIN` or `SYSTEM_ADMIN` role in the organization.
 - Token claims: `organization_id`, `user_id`, `device_id`, and `branch_ids`.
 - Event storage uses (organization_id, event_id) idempotency and SHA-256 hashes over canonicalized envelope/payload JSON.
+- Versioned event registry rejects unknown, disabled, wrong-aggregate or incomplete event contracts before storage.
 - Reusing an event ID with different content is recorded as a conflict.
 - Branch transfers have server-side PENDING -> RECEIVED or PENDING -> CANCELLED lifecycle validation. Receipt is destination-branch-only; cancellation is source-branch-only; state transitions are serialized with row locking/conditional updates.
 - Transfer initiate/receive/cancel events create immutable, balanced server double-entry journals using system accounts for cash on hand and inter-branch receivable/payable. Each journal is keyed by its event ID.
 - Audit records are written for event acceptance and transfer conflicts.
-- Flyway runs PostgreSQL migrations from `../database/migrations`.
+- Flyway runs PostgreSQL migrations from `../database/migrations`, including the base sync schema, server ledger, event schema registry and contract corrections.
 
 ## Configuration
 
