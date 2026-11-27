@@ -682,6 +682,31 @@ interface LoanDao {
             }
             return
         }
+        require(source.organizationId.isNotBlank() && source.branchId.isNotBlank() &&
+            destination.branchId.isNotBlank() && transferId.isNotBlank()) { "Transfer scope is required" }
+        require(source.description.isNotBlank()) { "Transfer description is required" }
+        postOperationalJournal(
+            organizationId = source.organizationId, branchId = source.branchId,
+            occurredAtEpochMs = source.occurredAtEpochMs, reference = transferId,
+            narration = source.description, idempotencyKey = "operational:TRANSFER_OUT:$transferId",
+            sourceType = "TRANSFER_OUT", sourceId = source.id,
+            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_CLEARING"),
+            postings = listOf(
+                Triple("INTER_BRANCH_CLEARING", source.amountPoisha, 0L),
+                Triple("CASH_OR_BANK", 0L, source.amountPoisha)
+            )
+        )
+        postOperationalJournal(
+            organizationId = destination.organizationId, branchId = destination.branchId,
+            occurredAtEpochMs = destination.occurredAtEpochMs, reference = transferId,
+            narration = destination.description, idempotencyKey = "operational:TRANSFER_IN:$transferId",
+            sourceType = "TRANSFER_IN", sourceId = destination.id,
+            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_CLEARING"),
+            postings = listOf(
+                Triple("CASH_OR_BANK", destination.amountPoisha, 0L),
+                Triple("INTER_BRANCH_CLEARING", 0L, destination.amountPoisha)
+            )
+        )
         insertCashMovement(source)
         insertCashMovement(destination)
         insertOutbox(event)
@@ -1167,7 +1192,7 @@ private suspend fun LoanDao.postOperationalJournal(
     if (mappings.values.all { it == null }) return
     require(mappings.values.all { it != null }) { "Configure every required accounting role before posting this transaction" }
     val accountIds = mappings.mapValues { (_, mapping) -> mapping!!.accountHeadId }
-    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "BANK_ACCOUNT" to "ASSET", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME", "SAVINGS_LIABILITY" to "LIABILITY", "OPERATING_EXPENSE" to "EXPENSE")
+    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "BANK_ACCOUNT" to "ASSET", "INTER_BRANCH_CLEARING" to "ASSET", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME", "SAVINGS_LIABILITY" to "LIABILITY", "OPERATING_EXPENSE" to "EXPENSE")
     val accounts = accountIds.mapValues { (_, accountId) -> operationalAccount(organizationId, accountId) ?: error("A mapped account is inactive or unavailable") }
     requiredRoles.forEach { role ->
         val account = accounts[role] ?: error("Mapped account missing for $role")
