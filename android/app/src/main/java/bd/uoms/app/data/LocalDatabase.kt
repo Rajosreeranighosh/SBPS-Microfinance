@@ -12,12 +12,17 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
 @Entity(
     tableName = "members",
-    indices = [Index(value = ["organizationId", "memberNumber"], unique = true)]
+    indices = [
+        Index(value = ["organizationId", "memberNumber"], unique = true),
+        Index(value = ["organizationId", "groupId"])
+    ]
 )
 data class MemberEntity(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
@@ -27,6 +32,57 @@ data class MemberEntity(
     val nameBn: String,
     val nameEn: String?,
     val phone: String?,
+    val status: String = "ACTIVE",
+    val groupId: String? = null,
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "centers",
+    indices = [Index(value = ["organizationId", "branchId", "code"], unique = true)]
+)
+data class CenterEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val code: String,
+    val nameBn: String,
+    val nameEn: String?,
+    val meetingDay: String?,
+    val status: String = "ACTIVE",
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "field_officers",
+    indices = [Index(value = ["organizationId", "employeeCode"], unique = true)]
+)
+data class FieldOfficerEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val employeeCode: String,
+    val nameBn: String,
+    val nameEn: String?,
+    val phone: String?,
+    val status: String = "ACTIVE",
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "member_groups",
+    indices = [Index(value = ["organizationId", "branchId", "code"], unique = true)]
+)
+data class MemberGroupEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val centerId: String,
+    val fieldOfficerId: String?,
+    val code: String,
+    val nameBn: String,
+    val nameEn: String?,
+    val meetingDay: String?,
     val status: String = "ACTIVE",
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 )
@@ -63,9 +119,74 @@ interface MemberDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertOutbox(event: OutboxEntity)
 
+    @Query("UPDATE members SET groupId = :groupId, updatedAtEpochMs = :updatedAt WHERE id = :memberId AND organizationId = :organizationId")
+    suspend fun setGroup(memberId: String, organizationId: String, groupId: String?, updatedAt: Long): Int
+
     @Transaction
     suspend fun insertMemberAndQueueSync(member: MemberEntity, event: OutboxEntity) {
         insert(member)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun assignMemberToGroup(memberId: String, organizationId: String, groupId: String?, event: OutboxEntity) {
+        check(setGroup(memberId, organizationId, groupId, System.currentTimeMillis()) == 1) {
+            "Member not found in this organization"
+        }
+        insertOutbox(event)
+    }
+}
+
+@Dao
+interface CenterDao {
+    @Query("SELECT * FROM centers WHERE organizationId = :organizationId AND branchId = :branchId ORDER BY code")
+    fun observeCenters(organizationId: String, branchId: String): Flow<List<CenterEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(center: CenterEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutbox(event: OutboxEntity)
+
+    @Transaction
+    suspend fun create(center: CenterEntity, event: OutboxEntity) {
+        insert(center)
+        insertOutbox(event)
+    }
+}
+
+@Dao
+interface FieldOfficerDao {
+    @Query("SELECT * FROM field_officers WHERE organizationId = :organizationId AND branchId = :branchId ORDER BY employeeCode")
+    fun observeOfficers(organizationId: String, branchId: String): Flow<List<FieldOfficerEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(officer: FieldOfficerEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutbox(event: OutboxEntity)
+
+    @Transaction
+    suspend fun create(officer: FieldOfficerEntity, event: OutboxEntity) {
+        insert(officer)
+        insertOutbox(event)
+    }
+}
+
+@Dao
+interface MemberGroupDao {
+    @Query("SELECT * FROM member_groups WHERE organizationId = :organizationId AND branchId = :branchId ORDER BY code")
+    fun observeGroups(organizationId: String, branchId: String): Flow<List<MemberGroupEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(group: MemberGroupEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutbox(event: OutboxEntity)
+
+    @Transaction
+    suspend fun create(group: MemberGroupEntity, event: OutboxEntity) {
+        insert(group)
         insertOutbox(event)
     }
 }
@@ -86,15 +207,43 @@ interface OutboxDao {
 }
 
 @Database(
-    entities = [MemberEntity::class, OutboxEntity::class],
-    version = 1,
+    entities = [
+        MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
+        MemberGroupEntity::class, OutboxEntity::class
+    ],
+    version = 2,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
     abstract fun memberDao(): MemberDao
+    abstract fun centerDao(): CenterDao
+    abstract fun fieldOfficerDao(): FieldOfficerDao
+    abstract fun memberGroupDao(): MemberGroupDao
     abstract fun outboxDao(): OutboxDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE members ADD COLUMN groupId TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_members_organizationId_groupId ON members(organizationId, groupId)")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS centers (
+                    id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL,
+                    code TEXT NOT NULL, nameBn TEXT NOT NULL, nameEn TEXT, meetingDay TEXT,
+                    status TEXT NOT NULL, updatedAtEpochMs INTEGER NOT NULL)""")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_centers_organizationId_branchId_code ON centers(organizationId, branchId, code)")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS field_officers (
+                    id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL,
+                    employeeCode TEXT NOT NULL, nameBn TEXT NOT NULL, nameEn TEXT, phone TEXT,
+                    status TEXT NOT NULL, updatedAtEpochMs INTEGER NOT NULL)""")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_field_officers_organizationId_employeeCode ON field_officers(organizationId, employeeCode)")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS member_groups (
+                    id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL,
+                    centerId TEXT NOT NULL, fieldOfficerId TEXT, code TEXT NOT NULL, nameBn TEXT NOT NULL,
+                    nameEn TEXT, meetingDay TEXT, status TEXT NOT NULL, updatedAtEpochMs INTEGER NOT NULL)""")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_member_groups_organizationId_branchId_code ON member_groups(organizationId, branchId, code)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -103,7 +252,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
     }
 }
