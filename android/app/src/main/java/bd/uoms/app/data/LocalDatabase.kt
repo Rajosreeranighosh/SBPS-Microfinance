@@ -712,8 +712,8 @@ interface LoanDao {
             }
             return
         }
-        if (movement.movementType == "EXPENSE") {
-            postOperationalJournal(
+        when (movement.movementType) {
+            "EXPENSE" -> postOperationalJournal(
                 organizationId = movement.organizationId,
                 branchId = movement.branchId,
                 occurredAtEpochMs = movement.occurredAtEpochMs,
@@ -726,6 +726,36 @@ interface LoanDao {
                 postings = listOf(
                     Triple("OPERATING_EXPENSE", movement.amountPoisha, 0L),
                     Triple("CASH_OR_BANK", 0L, movement.amountPoisha)
+                )
+            )
+            "BANK_DEPOSIT" -> postOperationalJournal(
+                organizationId = movement.organizationId,
+                branchId = movement.branchId,
+                occurredAtEpochMs = movement.occurredAtEpochMs,
+                reference = movement.referenceNumber ?: movement.id,
+                narration = movement.description,
+                idempotencyKey = "operational:BANK_DEPOSIT:" + movement.idempotencyKey,
+                sourceType = "BANK_DEPOSIT",
+                sourceId = movement.id,
+                requiredRoles = listOf("CASH_OR_BANK", "BANK_ACCOUNT"),
+                postings = listOf(
+                    Triple("BANK_ACCOUNT", movement.amountPoisha, 0L),
+                    Triple("CASH_OR_BANK", 0L, movement.amountPoisha)
+                )
+            )
+            "BANK_WITHDRAWAL" -> postOperationalJournal(
+                organizationId = movement.organizationId,
+                branchId = movement.branchId,
+                occurredAtEpochMs = movement.occurredAtEpochMs,
+                reference = movement.referenceNumber ?: movement.id,
+                narration = movement.description,
+                idempotencyKey = "operational:BANK_WITHDRAWAL:" + movement.idempotencyKey,
+                sourceType = "BANK_WITHDRAWAL",
+                sourceId = movement.id,
+                requiredRoles = listOf("CASH_OR_BANK", "BANK_ACCOUNT"),
+                postings = listOf(
+                    Triple("CASH_OR_BANK", movement.amountPoisha, 0L),
+                    Triple("BANK_ACCOUNT", 0L, movement.amountPoisha)
                 )
             )
         }
@@ -1137,12 +1167,12 @@ private suspend fun LoanDao.postOperationalJournal(
     if (mappings.values.all { it == null }) return
     require(mappings.values.all { it != null }) { "Configure every required accounting role before posting this transaction" }
     val accountIds = mappings.mapValues { (_, mapping) -> mapping!!.accountHeadId }
-    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME", "SAVINGS_LIABILITY" to "LIABILITY", "OPERATING_EXPENSE" to "EXPENSE")
+    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "BANK_ACCOUNT" to "ASSET", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME", "SAVINGS_LIABILITY" to "LIABILITY", "OPERATING_EXPENSE" to "EXPENSE")
     val accounts = accountIds.mapValues { (_, accountId) -> operationalAccount(organizationId, accountId) ?: error("A mapped account is inactive or unavailable") }
     requiredRoles.forEach { role ->
         val account = accounts[role] ?: error("Mapped account missing for $role")
         require(account.accountClass == expectedClasses[role]) { "Mapped account has the wrong class for $role" }
-        if (role == "CASH_OR_BANK") require(account.isCashOrBank) { "Cash/bank role must map to a cash or bank account" }
+        if (role == "CASH_OR_BANK" || role == "BANK_ACCOUNT") require(account.isCashOrBank) { "Cash/bank role must map to a cash or bank account" }
     }
     val resolvedLines = postings.map { (role, debit, credit) ->
         require(role in requiredRoles && debit >= 0L && credit >= 0L && ((debit == 0L) xor (credit == 0L))) { "Invalid operational journal line" }
@@ -1268,7 +1298,7 @@ interface GeneralLedgerDao {
     suspend fun saveAccountMapping(mapping: LedgerAccountMappingEntity, event: OutboxEntity) {
         require(mapping.organizationId.isNotBlank() && mapping.accountHeadId.isNotBlank())
         val requiredClass = when (mapping.mappingKey) {
-            "CASH_OR_BANK" -> "ASSET"
+            "CASH_OR_BANK", "BANK_ACCOUNT" -> "ASSET"
             "LOAN_PRINCIPAL_RECEIVABLE" -> "ASSET"
             "LOAN_INTEREST_INCOME", "OTHER_INCOME" -> "INCOME"
             "SAVINGS_LIABILITY" -> "LIABILITY"
@@ -1279,7 +1309,7 @@ interface GeneralLedgerDao {
         val account = accountHeadById(mapping.organizationId, mapping.accountHeadId)
             ?: error("Mapped account head does not exist or is inactive")
         require(account.accountClass == requiredClass) { "Account class does not match mapping role" }
-        if (mapping.mappingKey == "CASH_OR_BANK") {
+        if (mapping.mappingKey == "CASH_OR_BANK" || mapping.mappingKey == "BANK_ACCOUNT") {
             require(account.isCashOrBank) { "Cash/bank mapping requires a cash or bank account head" }
         }
         require(event.organizationId == mapping.organizationId &&
