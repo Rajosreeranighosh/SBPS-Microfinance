@@ -460,6 +460,15 @@ data class LoanRepaymentAllocationEntity(
     val interestPoisha: Long
 )
 
+data class FieldOfficerCollectionSummary(
+    val collectorOfficerId: String?,
+    val officerName: String,
+    val receiptCount: Int,
+    val collectedPoisha: Long,
+    val principalPoisha: Long,
+    val interestPoisha: Long
+)
+
 @Dao
 interface LoanDao {
     @Query("SELECT * FROM loan_products WHERE organizationId = :organizationId ORDER BY code")
@@ -476,6 +485,32 @@ interface LoanDao {
 
     @Query("SELECT * FROM loan_repayments WHERE loanId = :loanId ORDER BY occurredAtEpochMs DESC")
     fun observeRepayments(loanId: String): Flow<List<LoanRepaymentEntity>>
+
+    @Query("""
+        SELECT r.collectorOfficerId AS collectorOfficerId,
+               COALESCE(f.nameBn, 'Unassigned') AS officerName,
+               COUNT(r.id) AS receiptCount,
+               SUM(r.amountPoisha) AS collectedPoisha,
+               SUM(COALESCE(a.principalPoisha, 0)) AS principalPoisha,
+               SUM(COALESCE(a.interestPoisha, 0)) AS interestPoisha
+        FROM loan_repayments r
+        LEFT JOIN field_officers f
+          ON f.id = r.collectorOfficerId AND f.organizationId = r.organizationId
+        LEFT JOIN (
+            SELECT repaymentId, SUM(principalPoisha) AS principalPoisha,
+                   SUM(interestPoisha) AS interestPoisha
+            FROM loan_repayment_allocations
+            GROUP BY repaymentId
+        ) a ON a.repaymentId = r.id
+        WHERE r.organizationId = :organizationId
+          AND r.occurredAtEpochMs >= :startEpochMs
+          AND r.occurredAtEpochMs < :endEpochMs
+        GROUP BY r.collectorOfficerId, f.nameBn
+        ORDER BY officerName
+    """)
+    fun observeFieldOfficerCollectionSummary(
+        organizationId: String, startEpochMs: Long, endEpochMs: Long
+    ): Flow<List<FieldOfficerCollectionSummary>>
 
     @Query("SELECT * FROM loan_repayment_allocations WHERE repaymentId = :repaymentId ORDER BY installmentNumber")
     suspend fun allocationsForRepayment(repaymentId: String): List<LoanRepaymentAllocationEntity>
