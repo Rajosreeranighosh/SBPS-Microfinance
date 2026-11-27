@@ -42,15 +42,16 @@ data class RepaymentAllocationPlan(
 
 /**
  * Pure preview planner. It allocates only against installments due on/before the
- * supplied collection timestamp. Future installments, fees and penalties are
- * deliberately excluded until an institution approves their treatment.
+ * supplied collection timestamp by default. Advance allocation is available only
+ * when the caller explicitly enables it; fees and penalties remain excluded.
  */
 object RepaymentAllocationPlanner {
     fun plan(
         collectionAmountPoisha: Long,
         collectionAtEpochMs: Long,
         installments: List<InstallmentBalanceSnapshot>,
-        policy: RepaymentAllocationPolicy
+        policy: RepaymentAllocationPolicy,
+        allowAdvancePayment: Boolean
     ): RepaymentAllocationPlan {
         require(collectionAmountPoisha > 0) { "Collection amount must be positive" }
         require(installments.map { it.installmentId }.toSet().size == installments.size) {
@@ -63,7 +64,7 @@ object RepaymentAllocationPlanner {
         var remainingCollection = collectionAmountPoisha
         val allocations = mutableListOf<InstallmentRepaymentAllocation>()
         val dueInstallments = installments
-            .filter { it.dueAtEpochMs <= collectionAtEpochMs }
+            .filter { allowAdvancePayment || it.dueAtEpochMs <= collectionAtEpochMs }
             .sortedWith(compareBy<InstallmentBalanceSnapshot> { it.dueAtEpochMs }.thenBy { it.installmentNumber })
 
         for (item in dueInstallments) {
