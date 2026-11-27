@@ -80,7 +80,7 @@ public class SyncIngestService {
                   (organization_id,branch_id,actor_user_id,device_id,action,resource_type,resource_id,correlation_id,details)
                 VALUES (?,?,?,?,'SYNC_EVENT_ACCEPTED','SYNC_EVENT',?,?,?::jsonb)
                 """, event.organizationId(), event.branchId(), claimUser, event.deviceId(),
-                event.eventId(), event.eventId(), "{\"eventType\":\"" + event.eventType() + "\"}");
+                event.eventId(), event.eventId(), writeJson(Map.of("eventType", event.eventType())));
             results.add(new SyncBatchResponse.EventResult(event.eventId(), "ACCEPTED", "Stored; domain application is pending"));
         }
         return new SyncBatchResponse(results);
