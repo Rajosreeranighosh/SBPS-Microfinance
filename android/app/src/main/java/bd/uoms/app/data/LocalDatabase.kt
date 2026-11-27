@@ -1323,8 +1323,7 @@ interface GeneralLedgerDao {
     suspend fun saveAccountMapping(mapping: LedgerAccountMappingEntity, event: OutboxEntity) {
         require(mapping.organizationId.isNotBlank() && mapping.accountHeadId.isNotBlank())
         val requiredClass = when (mapping.mappingKey) {
-            "CASH_OR_BANK", "BANK_ACCOUNT" -> "ASSET"
-            "LOAN_PRINCIPAL_RECEIVABLE" -> "ASSET"
+            "CASH_OR_BANK", "BANK_ACCOUNT", "INTER_BRANCH_CLEARING", "LOAN_PRINCIPAL_RECEIVABLE" -> "ASSET"
             "LOAN_INTEREST_INCOME", "OTHER_INCOME" -> "INCOME"
             "SAVINGS_LIABILITY" -> "LIABILITY"
             "OPERATING_EXPENSE" -> "EXPENSE"
