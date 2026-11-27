@@ -27,7 +27,8 @@ private data class MappingRole(
 private val MAPPING_ROLES = listOf(
     MappingRole("CASH_OR_BANK", "ASSET", true, "Branch cash account", "শাখার নগদ হিসাব"),
     MappingRole("BANK_ACCOUNT", "ASSET", true, "Bank account", "ব্যাংক হিসাব"),
-    MappingRole("INTER_BRANCH_CLEARING", "ASSET", false, "Inter-branch transfer clearing", "শাখা-আন্তঃ স্থানান্তর সমন্বয়"),
+    MappingRole("INTER_BRANCH_RECEIVABLE", "ASSET", false, "Inter-branch receivable", "আন্তঃশাখা পাওনা"),
+    MappingRole("INTER_BRANCH_PAYABLE", "LIABILITY", false, "Inter-branch payable", "আন্তঃশাখা দেনা"),
     MappingRole("LOAN_PRINCIPAL_RECEIVABLE", "ASSET", false, "Loan principal receivable", "ঋণের আসল পাওনা"),
     MappingRole("LOAN_INTEREST_INCOME", "INCOME", false, "Loan interest income", "ঋণের সুদ আয়"),
     MappingRole("SAVINGS_LIABILITY", "LIABILITY", false, "Member savings liability", "সদস্য সঞ্চয় দায়"),
@@ -149,8 +150,8 @@ internal fun AccountingMappingsScreen(bengali: Boolean, onBack: () -> Unit) {
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
             Text(
-                if (bengali) "নোট: আন্তঃশাখা স্থানান্তরের জন্য CASH_OR_BANK ও INTER_BRANCH_CLEARING খাত সংযোগ আবশ্যক। ক্লিয়ারিং খাতটি Asset হবে, Cash/Bank নয়।"
-                else "Note: Automatic journals cover loan disbursements/repayments, savings deposits/withdrawals, expenses, bank movements, and inter-branch transfers. Transfers require CASH_OR_BANK and INTER_BRANCH_CLEARING mappings; the clearing account should be an asset account and must not be marked as cash/bank. Bank movements also require BANK_ACCOUNT.",
+                if (bengali) "নোট: আন্তঃশাখা স্থানান্তরের জন্য CASH_OR_BANK, INTER_BRANCH_RECEIVABLE ও INTER_BRANCH_PAYABLE খাত সংযোগ আবশ্যক।"
+                else "Note: Automatic journals cover loan disbursements/repayments, savings deposits/withdrawals, expenses, bank movements, and inter-branch transfers. Transfers require CASH_OR_BANK, INTER_BRANCH_RECEIVABLE (asset), and INTER_BRANCH_PAYABLE (liability) mappings. Bank movements also require BANK_ACCOUNT.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
