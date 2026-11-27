@@ -1496,6 +1496,8 @@ private fun LoanCollectionsPanel(
                                         expensesPoisha = cashMovements.expensesPoisha,
                                         bankDepositsPoisha = cashMovements.bankDepositsPoisha,
                                         bankWithdrawalsPoisha = cashMovements.bankWithdrawalsPoisha,
+                                        transferInsPoisha = cashMovements.transferInsPoisha,
+                                        transferOutsPoisha = cashMovements.transferOutsPoisha,
                                         expectedClosingPoisha = expected,
                                         countedClosingPoisha = counted,
                                         variancePoisha = variance,
@@ -1516,6 +1518,8 @@ private fun LoanCollectionsPanel(
                                             .put("expensesPoisha", closing.expensesPoisha)
                                             .put("bankDepositsPoisha", closing.bankDepositsPoisha)
                                             .put("bankWithdrawalsPoisha", closing.bankWithdrawalsPoisha)
+                                            .put("transferInsPoisha", closing.transferInsPoisha)
+                                            .put("transferOutsPoisha", closing.transferOutsPoisha)
                                             .put("expectedClosingPoisha", closing.expectedClosingPoisha)
                                             .put("countedClosingPoisha", closing.countedClosingPoisha)
                                             .put("variancePoisha", closing.variancePoisha)
