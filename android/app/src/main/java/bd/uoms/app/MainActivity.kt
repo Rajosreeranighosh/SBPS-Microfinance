@@ -1183,7 +1183,7 @@ private fun LoanCollectionsPanel(
     }.collectAsState(initial = emptyList())
     val cashMovements by dao.observeBranchCashMovements(
         LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportStart, reportEnd
-    ).collectAsState(initial = bd.uoms.app.data.BranchCashMovementSummary(0L, 0L, 0L, 0L, 0L, 0L))
+    ).collectAsState(initial = bd.uoms.app.data.BranchCashMovementSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L))
     val cashClosing by dao.observeCashDayClosing(
         LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportDate.toString()
     ).collectAsState(initial = null)
@@ -1198,6 +1198,7 @@ private fun LoanCollectionsPanel(
     var cashMovementReference by remember { mutableStateOf("") }
     var cashMovementError by remember { mutableStateOf<String?>(null) }
     var cashMovementMenu by remember { mutableStateOf(false) }
+    var transferDestinationBranch by remember { mutableStateOf("") }
     var loanMenu by remember { mutableStateOf(false) }
     var amountText by remember { mutableStateOf("") }
     var componentOrder by remember { mutableStateOf<RepaymentComponentOrder?>(null) }
@@ -1301,6 +1302,10 @@ private fun LoanCollectionsPanel(
                     "%.2f".format(cashMovements.bankDepositsPoisha / 100.0))
                 Text((if (bengali) "ব্যাংক থেকে উত্তোলন" else "Bank withdrawals") + ": BDT " +
                     "%.2f".format(cashMovements.bankWithdrawalsPoisha / 100.0))
+                Text((if (bengali) "অন্য শাখা থেকে প্রাপ্ত" else "Transfers received") + ": BDT " +
+                    "%.2f".format(cashMovements.transferInsPoisha / 100.0))
+                Text((if (bengali) "অন্য শাখায় প্রেরিত" else "Transfers sent") + ": BDT " +
+                    "%.2f".format(cashMovements.transferOutsPoisha / 100.0))
                 if (cashClosing == null) {
                     Text(if (bengali) "খরচ ও ব্যাংক লেনদেন যোগ করুন" else "Record expenses and bank movements",
                         style = MaterialTheme.typography.titleSmall)
@@ -1309,16 +1314,18 @@ private fun LoanCollectionsPanel(
                             Text(when (cashMovementType) {
                                 "EXPENSE" -> if (bengali) "খরচ ভাউচার" else "Expense voucher"
                                 "BANK_DEPOSIT" -> if (bengali) "ব্যাংকে নগদ জমা" else "Cash deposited to bank"
-                                else -> if (bengali) "ব্যাংক থেকে নগদ উত্তোলন" else "Cash withdrawn from bank"
+                                "BANK_WITHDRAWAL" -> if (bengali) "ব্যাংক থেকে নগদ উত্তোলন" else "Cash withdrawn from bank"
+                                else -> if (bengali) "অন্য শাখায় স্থানান্তর" else "Inter-branch transfer"
                             })
                         }
                         DropdownMenu(expanded = cashMovementMenu, onDismissRequest = { cashMovementMenu = false }) {
-                            listOf("EXPENSE", "BANK_DEPOSIT", "BANK_WITHDRAWAL").forEach { type ->
+                            listOf("EXPENSE", "BANK_DEPOSIT", "BANK_WITHDRAWAL", "TRANSFER").forEach { type ->
                                 DropdownMenuItem(
                                     text = { Text(when (type) {
                                         "EXPENSE" -> if (bengali) "খরচ ভাউচার" else "Expense voucher"
                                         "BANK_DEPOSIT" -> if (bengali) "ব্যাংকে নগদ জমা" else "Bank deposit"
-                                        else -> if (bengali) "ব্যাংক থেকে নগদ উত্তোলন" else "Bank withdrawal"
+                                        "BANK_WITHDRAWAL" -> if (bengali) "ব্যাংক থেকে নগদ উত্তোলন" else "Bank withdrawal"
+                                        else -> if (bengali) "অন্য শাখায় স্থানান্তর" else "Inter-branch transfer"
                                     }) },
                                     onClick = { cashMovementType = type; cashMovementMenu = false }
                                 )
@@ -1328,6 +1335,11 @@ private fun LoanCollectionsPanel(
                     OutlinedTextField(value = cashMovementAmount, onValueChange = { cashMovementAmount = it },
                         label = { Text(if (bengali) "পরিমাণ (BDT)" else "Amount (BDT)") },
                         modifier = Modifier.fillMaxWidth())
+                    if (cashMovementType == "TRANSFER") {
+                        OutlinedTextField(value = transferDestinationBranch, onValueChange = { transferDestinationBranch = it },
+                            label = { Text(if (bengali) "গন্তব্য শাখার আইডি" else "Destination branch ID") },
+                            modifier = Modifier.fillMaxWidth())
+                    }
                     OutlinedTextField(value = cashMovementDescription, onValueChange = { cashMovementDescription = it },
                         label = { Text(if (bengali) "বিবরণ / খরচের খাত" else "Description / expense category") },
                         modifier = Modifier.fillMaxWidth())
@@ -1343,7 +1355,8 @@ private fun LoanCollectionsPanel(
                     }.getOrNull()
                     Button(
                         enabled = movementPoisha != null && movementPoisha > 0 &&
-                            cashMovementDescription.isNotBlank(),
+                            cashMovementDescription.isNotBlank() &&
+                            (cashMovementType != "TRANSFER" || transferDestinationBranch.isNotBlank())
                         onClick = {
                             val amount = movementPoisha ?: return@Button
                             scope.launch {
@@ -1373,12 +1386,45 @@ private fun LoanCollectionsPanel(
                                             .put("idempotencyKey", movement.idempotencyKey)
                                             .toString()
                                     )
-                                    dao.postCashMovement(movement, event)
+                                    if (cashMovementType == "TRANSFER") {
+                                        val transferId = UUID.randomUUID().toString()
+                                        val timestamp = movement.occurredAtEpochMs
+                                        val source = movement.copy(
+                                            movementType = "TRANSFER_OUT",
+                                            referenceNumber = transferId,
+                                            idempotencyKey = "$transferId:OUT"
+                                        )
+                                        val destination = movement.copy(
+                                            id = UUID.randomUUID().toString(),
+                                            branchId = transferDestinationBranch.trim(),
+                                            movementType = "TRANSFER_IN",
+                                            counterparty = LOCAL_BRANCH_ID,
+                                            referenceNumber = transferId,
+                                            idempotencyKey = "$transferId:IN",
+                                            occurredAtEpochMs = timestamp
+                                        )
+                                        val transferEvent = OutboxEntity(
+                                            organizationId = LOCAL_ORGANIZATION_ID,
+                                            aggregateType = "BRANCH_CASH_TRANSFER",
+                                            aggregateId = transferId,
+                                            eventType = "CASH_TRANSFER_POSTED",
+                                            payloadJson = JSONObject()
+                                                .put("sourceBranchId", source.branchId)
+                                                .put("destinationBranchId", destination.branchId)
+                                                .put("amountPoisha", source.amountPoisha)
+                                                .put("transferId", transferId)
+                                                .toString()
+                                        )
+                                        dao.postCashTransfer(transferId, source, destination, transferEvent)
+                                    } else {
+                                        dao.postCashMovement(movement, event)
+                                    }
                                 }.onSuccess {
                                     cashMovementAmount = ""
                                     cashMovementDescription = ""
                                     cashMovementCounterparty = ""
                                     cashMovementReference = ""
+                                    transferDestinationBranch = ""
                                 }.onFailure { cashMovementError = it.message ?: "Unable to save cash movement" }
                             }
                         }
@@ -1411,8 +1457,8 @@ private fun LoanCollectionsPanel(
                     val expectedPoisha = openingPoisha?.let {
                         runCatching {
                             Math.addExact(it, Math.subtractExact(
-                                Math.addExact(Math.addExact(cashMovements.loanCollectionsPoisha, cashMovements.savingsDepositsPoisha), cashMovements.bankWithdrawalsPoisha),
-                                Math.addExact(Math.addExact(cashMovements.savingsWithdrawalsPoisha, cashMovements.expensesPoisha), cashMovements.bankDepositsPoisha)
+                                Math.addExact(Math.addExact(Math.addExact(cashMovements.loanCollectionsPoisha, cashMovements.savingsDepositsPoisha), cashMovements.bankWithdrawalsPoisha), cashMovements.transferInsPoisha),
+                                Math.addExact(Math.addExact(Math.addExact(cashMovements.savingsWithdrawalsPoisha, cashMovements.expensesPoisha), cashMovements.bankDepositsPoisha), cashMovements.transferOutsPoisha)
                             ))
                         }.getOrNull()
                     }
