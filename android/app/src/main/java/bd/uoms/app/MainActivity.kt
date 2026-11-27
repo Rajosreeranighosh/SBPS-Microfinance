@@ -1217,6 +1217,9 @@ private fun LoanCollectionsPanel(
     val cashMovements by dao.observeBranchCashMovements(
         LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportStart, reportEnd
     ).collectAsState(initial = bd.uoms.app.data.BranchCashMovementSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L))
+    val pendingIncomingTransfers by dao.observePendingIncomingTransfers(
+        LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID
+    ).collectAsState(initial = emptyList())
     val cashClosing by dao.observeCashDayClosing(
         LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportDate.toString()
     ).collectAsState(initial = null)
@@ -1425,34 +1428,33 @@ private fun LoanCollectionsPanel(
                                     )
                                     if (cashMovementType == "TRANSFER") {
                                         val transferId = UUID.randomUUID().toString()
-                                        val timestamp = movement.occurredAtEpochMs
                                         val source = movement.copy(
                                             movementType = "TRANSFER_OUT",
                                             referenceNumber = transferId,
                                             idempotencyKey = "$transferId:OUT"
                                         )
-                                        val destination = movement.copy(
-                                            id = UUID.randomUUID().toString(),
-                                            branchId = transferDestinationBranch.trim(),
-                                            movementType = "TRANSFER_IN",
-                                            counterparty = LOCAL_BRANCH_ID,
-                                            referenceNumber = transferId,
-                                            idempotencyKey = "$transferId:IN",
-                                            occurredAtEpochMs = timestamp
+                                        val transfer = bd.uoms.app.data.BranchCashTransferEntity(
+                                            id = transferId,
+                                            organizationId = LOCAL_ORGANIZATION_ID,
+                                            sourceBranchId = source.branchId,
+                                            destinationBranchId = transferDestinationBranch.trim(),
+                                            amountPoisha = source.amountPoisha,
+                                            description = source.description,
+                                            createdAtEpochMs = source.occurredAtEpochMs
                                         )
                                         val transferEvent = OutboxEntity(
                                             organizationId = LOCAL_ORGANIZATION_ID,
                                             aggregateType = "BRANCH_CASH_TRANSFER",
                                             aggregateId = transferId,
-                                            eventType = "CASH_TRANSFER_POSTED",
+                                            eventType = "CASH_TRANSFER_INITIATED",
                                             payloadJson = JSONObject()
                                                 .put("sourceBranchId", source.branchId)
-                                                .put("destinationBranchId", destination.branchId)
+                                                .put("destinationBranchId", transfer.destinationBranchId)
                                                 .put("amountPoisha", source.amountPoisha)
                                                 .put("transferId", transferId)
                                                 .toString()
                                         )
-                                        dao.postCashTransfer(transferId, source, destination, transferEvent)
+                                        dao.initiateCashTransfer(transfer, source, transferEvent)
                                     } else {
                                         dao.postCashMovement(movement, event)
                                     }
@@ -1468,6 +1470,63 @@ private fun LoanCollectionsPanel(
                         }
                     ) { Text(if (bengali) "নগদ লেনদেন সংরক্ষণ" else "Save cash movement") }
                 }
+                if (pendingIncomingTransfers.isNotEmpty()) {
+                    ElevatedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (bengali) "অপেক্ষমাণ আন্তঃশাখা স্থানান্তর" else "Pending incoming branch transfers",
+                                style = MaterialTheme.typography.titleMedium)
+                            pendingIncomingTransfers.forEach { transfer ->
+                                HorizontalDivider()
+                                Text("Ref: ${transfer.id}", style = MaterialTheme.typography.titleSmall)
+                                Text((if (bengali) "প্রেরক শাখা" else "Source branch") + ": ${transfer.sourceBranchId}")
+                                Text((if (bengali) "পরিমাণ" else "Amount") + ": BDT " +
+                                    "%.2f".format(transfer.amountPoisha / 100.0))
+                                Button(
+                                    enabled = !isPostingCashMovement,
+                                    onClick = {
+                                        isPostingCashMovement = true
+                                        scope.launch {
+                                            cashMovementError = null
+                                            runCatching {
+                                                val receivedAt = System.currentTimeMillis()
+                                                val receipt = bd.uoms.app.data.BranchCashMovementEntity(
+                                                    organizationId = transfer.organizationId,
+                                                    branchId = LOCAL_BRANCH_ID,
+                                                    movementType = "TRANSFER_IN",
+                                                    amountPoisha = transfer.amountPoisha,
+                                                    description = transfer.description,
+                                                    counterparty = transfer.sourceBranchId,
+                                                    referenceNumber = transfer.id,
+                                                    idempotencyKey = "${transfer.id}:IN",
+                                                    occurredAtEpochMs = receivedAt
+                                                )
+                                                val receiveEvent = OutboxEntity(
+                                                    organizationId = transfer.organizationId,
+                                                    aggregateType = "BRANCH_CASH_TRANSFER",
+                                                    aggregateId = transfer.id,
+                                                    eventType = "CASH_TRANSFER_RECEIVED",
+                                                    payloadJson = JSONObject()
+                                                        .put("transferId", transfer.id)
+                                                        .put("destinationBranchId", LOCAL_BRANCH_ID)
+                                                        .put("amountPoisha", transfer.amountPoisha)
+                                                        .put("receivedAtEpochMs", receivedAt)
+                                                        .toString()
+                                                )
+                                                dao.confirmCashTransferReceipt(
+                                                    transfer.organizationId, transfer.id, LOCAL_BRANCH_ID,
+                                                    receipt, receiveEvent
+                                                )
+                                            }.onFailure {
+                                                cashMovementError = it.message ?: "Unable to receive transfer"
+                                            }.also { isPostingCashMovement = false }
+                                        }
+                                    }
+                                ) { Text(if (bengali) "গ্রহণ নিশ্চিত করুন" else "Confirm receipt") }
+                            }
+                        }
+                    }
+                }
+                cashMovementError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (cashClosing != null) {
                     Text((if (bengali) "প্রত্যাশিত সমাপনী" else "Expected closing") + ": BDT " +
                         "%.2f".format(cashClosing!!.expectedClosingPoisha / 100.0))
