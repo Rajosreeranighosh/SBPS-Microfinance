@@ -335,7 +335,23 @@ private fun MemberManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                         label = { Text(if (bengali) "মোবাইল নম্বর" else "Phone number") },
                         singleLine = true
                     )
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (repayments.isNotEmpty()) {
+                Text(if (bengali) "সাম্প্রতিক আদায়ের রসিদ" else "Recent collection receipts",
+                    style = MaterialTheme.typography.titleSmall)
+                repayments.take(10).forEach { repayment ->
+                    ElevatedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(repayment.receiptNumber, style = MaterialTheme.typography.titleSmall)
+                            Text("৳ ${"%.2f".format(repayment.amountPoisha / 100.0)} • " +
+                                java.time.Instant.ofEpochMilli(repayment.occurredAtEpochMs)
+                                    .atZone(ZoneId.of("Asia/Dhaka")).toLocalDate().toString())
+                            Text(if (bengali) "ঋণ: ${repayment.loanId}" else "Loan: ${repayment.loanId}",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
@@ -1118,6 +1134,9 @@ private fun LoanCollectionsPanel(
         selectedLoan?.let { dao.observeInstallments(it.id) } ?: flowOf(emptyList<LoanInstallmentEntity>())
     }
     val installments by installmentsFlow.collectAsState(initial = emptyList())
+    val repayments by remember(selectedLoan?.id) {
+        selectedLoan?.let { dao.observeRepayments(it.id) } ?: flowOf(emptyList<LoanRepaymentEntity>())
+    }.collectAsState(initial = emptyList())
     var loanMenu by remember { mutableStateOf(false) }
     var amountText by remember { mutableStateOf("") }
     var componentOrder by remember { mutableStateOf<RepaymentComponentOrder?>(null) }
@@ -1306,8 +1325,13 @@ private fun LoanCollectionsPanel(
                                 val principalTotal = chosenPlan.allocations.fold(0L) { total, item ->
                                     Math.addExact(total, item.principalPoisha)
                                 }
+                                val receiptDate = java.time.Instant.ofEpochMilli(occurredAt)
+                                    .atZone(ZoneId.of("Asia/Dhaka"))
+                                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"))
+                                val receiptNumber = "UOMS-$receiptDate-${UUID.randomUUID().toString().take(8).uppercase()}"
                                 val repayment = LoanRepaymentEntity(
                                     id = repaymentId,
+                                    receiptNumber = receiptNumber,
                                     organizationId = loan.organizationId,
                                     branchId = loan.branchId,
                                     loanId = loan.id,
@@ -1330,6 +1354,7 @@ private fun LoanCollectionsPanel(
                                     )
                                 }
                                 val payload = JSONObject().put("repaymentId", repaymentId)
+                                    .put("receiptNumber", receiptNumber)
                                     .put("loanId", loan.id).put("amountPoisha", collectionAmount)
                                     .put("idempotencyKey", idempotencyKey)
                                     .put("allowAdvancePayment", allowAdvance).toString()
@@ -1344,7 +1369,7 @@ private fun LoanCollectionsPanel(
                                 amountText = ""
                                 showPreview = false
                                 error = null
-                                notice = if (bengali) "আদায় ডিভাইসে সংরক্ষিত হয়েছে।" else "Collection saved on this device."
+                                notice = if (bengali) "আদায় সংরক্ষিত। রসিদ নম্বর: $receiptNumber" else "Collection saved. Receipt: $receiptNumber"
                             } catch (exception: Exception) {
                                 error = exception.message ?: if (bengali) "আদায় সংরক্ষণ হয়নি।" else "Collection was not saved."
                             }
