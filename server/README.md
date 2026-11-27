@@ -5,10 +5,13 @@ Java 17 / Spring Boot 3.4 API foundation. Build and run from this directory with
 ## Implemented APIs
 
 - `GET /api/v1/bootstrap`: returns the active organization, user, registered device and permitted branch roles. Password hashes and credential secrets are never returned.
+- `POST /api/v1/admin/devices`: organization admin provisions a device in PENDING state for an active user.
+- `POST /api/v1/admin/devices/{deviceId}/activate`: organization admin activates an approved pending device.
+- `POST /api/v1/admin/devices/{deviceId}/revoke`: organization admin revokes a device; ingest/bootstrap checks device status on every request.
 - `POST /api/v1/sync/events`: accepts batches of up to 100 schema-v1 event envelopes.
 - `GET /api/v1/sync/changes?branchId=<uuid>&afterSequence=<n>&limit=<n>`: branch-authorized, cursor-based event download; page size is capped at 200.
 - OAuth2 JWT resource-server validation is stateless.
-- Read endpoints require `SCOPE_sync:read`; event ingest requires `SCOPE_sync:write`.
+- Read endpoints require `SCOPE_sync:read`; event ingest requires `SCOPE_sync:write`; device administration requires `SCOPE_devices:admin` plus an active `ORG_ADMIN` or `SYSTEM_ADMIN` role in the organization.
 - Token claims: `organization_id`, `user_id`, `device_id`, and `branch_ids`.
 - Event storage uses (organization_id, event_id) idempotency and SHA-256 hashes over canonicalized envelope/payload JSON.
 - Reusing an event ID with different content is recorded as a conflict.
@@ -18,7 +21,7 @@ Java 17 / Spring Boot 3.4 API foundation. Build and run from this directory with
 
 ## Configuration
 
-Set `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `JWT_ISSUER_URI` in the deployment environment. The external identity provider must issue signed access tokens with the required claims and scopes. Use TLS, managed signing keys and secret storage in deployment. Never use the sample placeholder issuer or default database password in production.
+Set `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `JWT_ISSUER_URI` in the deployment environment. The external identity provider must issue signed access tokens with the required claims and scopes. After an admin provisions and activates a device, the identity provider must issue a short-lived token for that exact organization/user/device and only the user's permitted branch IDs. The API does not issue passwords, access tokens or refresh tokens. Use TLS, managed signing keys and secret storage in deployment. Never use the sample placeholder issuer or default database password in production.
 
 ## Important financial boundary
 
