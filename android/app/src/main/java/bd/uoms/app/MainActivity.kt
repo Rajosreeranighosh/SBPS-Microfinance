@@ -111,9 +111,12 @@ private fun UomsApp() {
     var showStructure by remember { mutableStateOf(false) }
     var showSavings by remember { mutableStateOf(false) }
     var showLoans by remember { mutableStateOf(false) }
+    var showAccounting by remember { mutableStateOf(false) }
 
     MaterialTheme {
-        if (showLoans) {
+        if (showAccounting) {
+            ChartOfAccountsScreen(bengali = bengali, onBack = { showAccounting = false })
+        } else if (showLoans) {
             LoanManagementScreen(bengali = bengali, onBack = { showLoans = false })
         } else if (showSavings) {
             SavingsManagementScreen(bengali = bengali, onBack = { showSavings = false })
@@ -153,6 +156,14 @@ private fun UomsApp() {
                     modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    OutlinedCard(Modifier.fillMaxWidth(), onClick = { showAccounting = true }) {
+                        ListItem(
+                            headlineContent = { Text(if (bengali) "হিসাবের খাতসমূহ" else "Chart of Accounts") },
+                            supportingContent = { Text(if (bengali) "Account heads and accounting setup" else "Manage account heads and accounting setup") },
+                            leadingContent = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
+                            trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) }
+                        )
+                    }
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                         Column(Modifier.fillMaxWidth().padding(18.dp)) {
                             Text(if (bengali) "আজকের সারসংক্ষেপ" else "Today's overview", style = MaterialTheme.typography.titleMedium)
@@ -1849,6 +1860,83 @@ private fun LoanCollectionsPanel(
                 )
             }
             notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChartOfAccountsScreen(bengali: Boolean, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val db = remember { LocalDatabase.get(context) }
+    val scope = rememberCoroutineScope()
+    val heads by db.generalLedgerDao().observeAccountHeads(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    var code by remember { mutableStateOf("") }
+    var nameBn by remember { mutableStateOf("") }
+    var nameEn by remember { mutableStateOf("") }
+    var accountClass by remember { mutableStateOf("ASSET") }
+    var normalSide by remember { mutableStateOf("DEBIT") }
+    var cashBank by remember { mutableStateOf(false) }
+    var classMenu by remember { mutableStateOf(false) }
+    var sideMenu by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    Scaffold(topBar = {
+        TopAppBar(title = { Text(if (bengali) "হিসাবের খাতসমূহ" else "Chart of Accounts") },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } })
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(if (bengali) "নতুন হিসাবের খাত" else "Create account head", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(code, { code = it.trim() }, label = { Text(if (bengali) "কোড *" else "Account code *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(nameBn, { nameBn = it }, label = { Text(if (bengali) "নাম (বাংলা) *" else "Name (Bangla) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(nameEn, { nameEn = it }, label = { Text(if (bengali) "নাম (ইংরেজি) *" else "Name (English) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            ExposedDropdownMenuBox(expanded = classMenu, onExpandedChange = { classMenu = !classMenu }) {
+                OutlinedTextField(accountClass, {}, readOnly = true, label = { Text(if (bengali) "হিসাবের ধরন" else "Account class") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(classMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                ExposedDropdownMenu(expanded = classMenu, onDismissRequest = { classMenu = false }) {
+                    listOf("ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE").forEach { v ->
+                        DropdownMenuItem(text = { Text(v) }, onClick = { accountClass = v; normalSide = if (v == "ASSET" || v == "EXPENSE") "DEBIT" else "CREDIT"; classMenu = false })
+                    }
+                }
+            }
+            ExposedDropdownMenuBox(expanded = sideMenu, onExpandedChange = { sideMenu = !sideMenu }) {
+                OutlinedTextField(normalSide, {}, readOnly = true, label = { Text(if (bengali) "স্বাভাবিক দিক" else "Normal side") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(sideMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                ExposedDropdownMenu(expanded = sideMenu, onDismissRequest = { sideMenu = false }) {
+                    listOf("DEBIT", "CREDIT").forEach { v -> DropdownMenuItem(text = { Text(v) }, onClick = { normalSide = v; sideMenu = false }) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = cashBank, onCheckedChange = { cashBank = it })
+                Text(if (bengali) "নগদ / ব্যাংক হিসাব" else "Cash / bank account")
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(enabled = !saving && code.isNotBlank() && nameBn.isNotBlank() && nameEn.isNotBlank(), modifier = Modifier.fillMaxWidth(), onClick = {
+                saving = true; error = null
+                val id = UUID.randomUUID().toString()
+                val head = bd.uoms.app.data.LedgerAccountHeadEntity(id = id, organizationId = LOCAL_ORGANIZATION_ID,
+                    code = code.trim(), nameBn = nameBn.trim(), nameEn = nameEn.trim(), accountClass = accountClass,
+                    normalSide = normalSide, isCashOrBank = cashBank)
+                val event = OutboxEntity(id = UUID.randomUUID().toString(), organizationId = LOCAL_ORGANIZATION_ID,
+                    aggregateType = "ACCOUNT_HEAD", aggregateId = id, eventType = "ACCOUNT_HEAD_CREATED", payloadJson = "{}")
+                scope.launch {
+                    try { db.generalLedgerDao().createAccountHead(head, event); code = ""; nameBn = ""; nameEn = ""; cashBank = false }
+                    catch (e: Exception) { error = if (bengali) "সংরক্ষণ হয়নি: কোডটি আগে ব্যবহৃত হতে পারে।" else "Save failed: the code may already exist." }
+                    finally { saving = false }
+                }
+            }) { Text(if (saving) "…" else if (bengali) "সংরক্ষণ করুন" else "Save account") }
+            HorizontalDivider()
+            Text(if (bengali) "নিবন্ধিত হিসাব: ${heads.size}" else "Registered accounts: ${heads.size}", style = MaterialTheme.typography.titleMedium)
+            if (heads.isEmpty()) Text(if (bengali) "এখনও কোনো হিসাবের খাত তৈরি হয়নি।" else "No account heads created yet.")
+            heads.forEach { head ->
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    ListItem(headlineContent = { Text("${head.code} • ${head.nameBn}") },
+                        supportingContent = { Text("${head.nameEn} • ${head.accountClass} • ${head.normalSide}" + if (head.isCashOrBank) " • CASH/BANK" else "") })
+                }
+            }
+            Text(if (bengali) "নোট: লেনদেনগুলো জার্নালে স্বয়ংক্রিয়ভাবে পোস্ট না হওয়া পর্যন্ত প্রতিবেদন সম্পূর্ণ হবে না।"
+                else "Note: Reports remain incomplete until operational transactions are automatically posted to the journal.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
