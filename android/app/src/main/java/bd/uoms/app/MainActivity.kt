@@ -112,9 +112,12 @@ private fun UomsApp() {
     var showSavings by remember { mutableStateOf(false) }
     var showLoans by remember { mutableStateOf(false) }
     var showAccounting by remember { mutableStateOf(false) }
+    var showReports by remember { mutableStateOf(false) }
 
     MaterialTheme {
-        if (showAccounting) {
+        if (showReports) {
+            AccountingReportsScreen(bengali = bengali, onBack = { showReports = false })
+        } else if (showAccounting) {
             ChartOfAccountsScreen(bengali = bengali, onBack = { showAccounting = false })
         } else if (showLoans) {
             LoanManagementScreen(bengali = bengali, onBack = { showLoans = false })
@@ -156,6 +159,14 @@ private fun UomsApp() {
                     modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    OutlinedCard(onClick = { showReports = true }, modifier = Modifier.fillMaxWidth()) {
+                        ListItem(
+                            headlineContent = { Text(if (bengali) "হিসাব প্রতিবেদন" else "Accounting reports") },
+                            supportingContent = { Text(if (bengali) "খতিয়ান, আয়-ব্যয়, প্রাপ্তি-প্রদান ও উদ্বৃত্তপত্র" else "Ledger, income/expense, receipts/payments and balance sheet") },
+                            leadingContent = { Icon(Icons.Default.Assessment, contentDescription = null) },
+                            trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) }
+                        )
+                    }
                     OutlinedCard(onClick = { showAccounting = true }, modifier = Modifier.fillMaxWidth()) {
                         ListItem(
                             headlineContent = { Text(if (bengali) "হিসাবের খাতসমূহ" else "Chart of Accounts") },
