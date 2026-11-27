@@ -26,7 +26,7 @@ This is a development foundation, not a production microfinance ledger.
 - The Room disbursement DAO now checks approved principal equality, organization/branch scope, sequential installment numbers, and strictly increasing due dates before saving a loan schedule.
 - Disbursement journal posting is still not implemented.
 - Schema v5 adds nullable principal/interest component fields to installment rows. Newly generated schedules populate all four component balances; migrated legacy rows remain unclassified until reconciled from authoritative records.
-- Repayment allocation is not yet implemented; do not infer or backfill historical component splits from aggregate paid amounts.
+- A pure repayment-allocation preview planner now exists. It requires an explicit component-priority policy, allocates only against installments due by the collection timestamp, and refuses legacy rows whose component balances are unknown. It is not connected to the Room repayment transaction or collection UI; do not treat a preview as a posted repayment.
 - Installment allocation, partial-payment allocation, overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
 - A repayment currently changes the loan outstanding principal, but it is not yet allocated across installment principal, interest, fees, or penalties.
 - No double-entry accounting journal is posted for disbursement or collection.
@@ -38,7 +38,7 @@ This is a development foundation, not a production microfinance ledger.
 1. Define and approve the institution's loan calculation policy: flat vs reducing balance, day-count convention, rounding, payment frequency, first due date, grace period, fees, and early/late payment treatment.
 2. Implement deterministic schedule calculation with decimal-safe arithmetic and unit tests against approved examples.
 3. Implement disbursement with schedule persistence and balanced accounting journal entries.
-4. Implement collection allocation to due interest, principal, fees, and penalties according to the approved policy; update installment balances atomically.
+4. Obtain formal approval for component priority, oldest-due ordering, future-installment prepayments, fees, and penalties. Then persist allocation rows and update installment/loan balances atomically in one idempotent Room transaction.
 5. Add reversals and correction workflows without editing posted financial records.
 6. Add server APIs with authorization, tenant/branch validation, idempotency, immutable audit trail, and reconciliation.
 7. Add migration tests, backup/restore tests, offline/online conflict tests, and financial invariant tests.
