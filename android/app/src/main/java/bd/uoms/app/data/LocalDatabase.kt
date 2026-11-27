@@ -1006,6 +1006,18 @@ data class LedgerAccountHeadEntity(
     val createdAtEpochMs: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "ledger_account_mappings", indices = [
+    Index(value = ["organizationId", "mappingKey"], unique = true),
+    Index(value = ["organizationId", "accountHeadId"])
+])
+data class LedgerAccountMappingEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val mappingKey: String,
+    val accountHeadId: String,
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "ledger_journal_entries", indices = [
     Index(value = ["organizationId", "idempotencyKey"], unique = true),
     Index(value = ["organizationId", "branchId", "occurredAtEpochMs"])
@@ -1040,6 +1052,15 @@ interface GeneralLedgerDao {
     @Query("SELECT * FROM ledger_account_heads WHERE organizationId = :org AND isActive = 1 ORDER BY code")
     fun observeAccountHeads(org: String): Flow<List<LedgerAccountHeadEntity>>
 
+    @Query("SELECT * FROM ledger_account_mappings WHERE organizationId = :org ORDER BY mappingKey")
+    fun observeAccountMappings(org: String): Flow<List<LedgerAccountMappingEntity>>
+
+    @Query("SELECT * FROM ledger_account_mappings WHERE organizationId = :org AND mappingKey = :key LIMIT 1")
+    suspend fun findAccountMapping(org: String, key: String): LedgerAccountMappingEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAccountMapping(mapping: LedgerAccountMappingEntity)
+
     @Query("SELECT * FROM ledger_journal_entries WHERE organizationId = :org AND branchId = :branch AND status = 'POSTED' AND occurredAtEpochMs >= :start AND occurredAtEpochMs < :end ORDER BY occurredAtEpochMs, id")
     fun observeJournalEntries(org: String, branch: String, start: Long, end: Long): Flow<List<LedgerJournalEntryEntity>>
 
@@ -1071,6 +1092,35 @@ interface GeneralLedgerDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertOutbox(event: OutboxEntity)
+
+    @Transaction
+    suspend fun saveAccountMapping(mapping: LedgerAccountMappingEntity, event: OutboxEntity) {
+        require(mapping.organizationId.isNotBlank() && mapping.accountHeadId.isNotBlank())
+        val requiredClass = when (mapping.mappingKey) {
+            "CASH_OR_BANK" -> "ASSET"
+            "LOAN_PRINCIPAL_RECEIVABLE" -> "ASSET"
+            "LOAN_INTEREST_INCOME", "OTHER_INCOME" -> "INCOME"
+            "SAVINGS_LIABILITY" -> "LIABILITY"
+            "OPERATING_EXPENSE" -> "EXPENSE"
+            "OPENING_EQUITY" -> "EQUITY"
+            else -> error("Unsupported accounting mapping key")
+        }
+        val account = accountHeadById(mapping.organizationId, mapping.accountHeadId)
+            ?: error("Mapped account head does not exist or is inactive")
+        require(account.accountClass == requiredClass) { "Account class does not match mapping role" }
+        if (mapping.mappingKey == "CASH_OR_BANK") {
+            require(account.isCashOrBank) { "Cash/bank mapping requires a cash or bank account head" }
+        }
+        require(event.organizationId == mapping.organizationId &&
+            event.aggregateType == "ACCOUNT_MAPPING" &&
+            event.aggregateId == mapping.mappingKey &&
+            event.eventType == "ACCOUNT_MAPPING_UPDATED") { "Mapping outbox scope mismatch" }
+        putAccountMapping(mapping)
+        insertOutbox(event)
+    }
+
+    @Query("SELECT * FROM ledger_account_heads WHERE organizationId = :org AND id = :id AND isActive = 1 LIMIT 1")
+    suspend fun accountHeadById(org: String, id: String): LedgerAccountHeadEntity?
 
     @Transaction
     suspend fun createAccountHead(head: LedgerAccountHeadEntity, event: OutboxEntity) {
@@ -1113,9 +1163,9 @@ interface GeneralLedgerDao {
 @Database(
     entities = [
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
-        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, LedgerAccountHeadEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
+        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1299,6 +1349,14 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS ledger_account_mappings (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, mappingKey TEXT NOT NULL, accountHeadId TEXT NOT NULL, updatedAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_ledger_account_mappings_organizationId_mappingKey ON ledger_account_mappings(organizationId, mappingKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ledger_account_mappings_organizationId_accountHeadId ON ledger_account_mappings(organizationId, accountHeadId)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -1307,7 +1365,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14).build().also { INSTANCE = it }
             }
     }
 }
