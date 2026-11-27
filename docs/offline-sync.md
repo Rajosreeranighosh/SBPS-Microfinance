@@ -56,6 +56,8 @@ Persist actor, device, organization, branch, event ID, action, resource, server 
 - Android Room v20 stores downloaded server events in an inbox and persists a cursor per branch. The inbox is durable staging; it does not yet merge every aggregate into the business tables.
 - Server transfer handler enforces source-only initiation/cancellation and destination-only receipt, posts balanced immutable source/destination/reversal journals, and exposes a canonical transfer snapshot so destination devices can discover incoming transfers and branches can reconcile terminal states. Missing or premature counterpart events become auditable conflicts.
 - Savings deposits and withdrawals are server-applied with locked account balances, unique business idempotency keys, minimum-balance checks for withdrawals, and double-entry cash/savings-liability journals.
+- Loan disbursement events include the complete installment schedule; the server reconciles principal/interest totals against the approved application before posting the principal journal.
+- Repayment events include installment-level principal/interest allocations; the server locks loan and installment rows, checks outstanding components, future-installment advance permission and receipt/idempotency keys, then posts a balanced cash/principal/interest journal.
 - Most other event families are currently stored but not yet applied to a server financial ledger. The UI therefore distinguishes uploaded from server-applied events.
 
 ## Initial database foundation
