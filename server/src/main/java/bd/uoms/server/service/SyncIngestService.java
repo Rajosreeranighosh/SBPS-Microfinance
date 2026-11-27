@@ -247,6 +247,66 @@ public class SyncIngestService {
         return new SyncBatchResponse.EventResult(event.eventId(), "CONFLICT", message);
     }
 
+    public bd.uoms.server.api.BootstrapResponse bootstrap(Jwt jwt) {
+        UUID orgId = claimUuid(jwt, "organization_id");
+        UUID userId = claimUuid(jwt, "user_id");
+        UUID deviceId = claimUuid(jwt, "device_id");
+        try {
+            Map<String, Object> org = jdbc.queryForMap("""
+                SELECT id,code,name_bn,name_en FROM organizations WHERE id=? AND status='ACTIVE'
+                """, orgId);
+            Map<String, Object> identity = jdbc.queryForMap("""
+                SELECT u.id AS user_id,u.username,u.display_name,d.id AS device_id,d.status AS device_status
+                FROM app_users u
+                JOIN registered_devices d ON d.organization_id=u.organization_id AND d.user_id=u.id
+                WHERE u.organization_id=? AND u.id=? AND u.status='ACTIVE'
+                  AND d.id=? AND d.status='ACTIVE'
+                """, orgId, userId, deviceId);
+            List<String> tokenBranches = jwt.getClaimAsStringList("branch_ids") == null
+                ? List.of() : jwt.getClaimAsStringList("branch_ids");
+            record BranchRoleRow(UUID id, String code, String nameBn, String nameEn, String role) {}
+            List<BranchRoleRow> rows = jdbc.query("""
+                SELECT b.id,b.code,b.name_bn,b.name_en,r.role_code
+                FROM branches b
+                JOIN user_branch_roles r ON r.organization_id=b.organization_id AND r.branch_id=b.id
+                WHERE b.organization_id=? AND r.user_id=? AND b.status='ACTIVE'
+                ORDER BY b.code,r.role_code
+                """, (rs, row) -> new BranchRoleRow(
+                    rs.getObject("id", UUID.class), rs.getString("code"),
+                    rs.getString("name_bn"), rs.getString("name_en"), rs.getString("role_code")
+                ), orgId, userId);
+            Map<UUID, List<String>> rolesByBranch = new LinkedHashMap<>();
+            Map<UUID, BranchRoleRow> branchDetails = new LinkedHashMap<>();
+            for (BranchRoleRow row : rows) {
+                if (!tokenBranches.contains(row.id().toString())) continue;
+                branchDetails.putIfAbsent(row.id(), row);
+                rolesByBranch.computeIfAbsent(row.id(), ignored -> new ArrayList<>()).add(row.role());
+            }
+            List<bd.uoms.server.api.BootstrapResponse.Branch> branches = branchDetails.values().stream()
+                .map(row -> new bd.uoms.server.api.BootstrapResponse.Branch(
+                    row.id(), row.code(), row.nameBn(), row.nameEn(), rolesByBranch.get(row.id())))
+                .toList();
+            if (branches.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No active branch memberships are available in this token");
+            }
+            jdbc.update("UPDATE registered_devices SET last_seen_at=now() WHERE id=? AND organization_id=?",
+                deviceId, orgId);
+            return new bd.uoms.server.api.BootstrapResponse(
+                new bd.uoms.server.api.BootstrapResponse.Organization(
+                    (UUID) org.get("id"), (String) org.get("code"),
+                    (String) org.get("name_bn"), (String) org.get("name_en")),
+                new bd.uoms.server.api.BootstrapResponse.User(
+                    (UUID) identity.get("user_id"), (String) identity.get("username"),
+                    (String) identity.get("display_name")),
+                new bd.uoms.server.api.BootstrapResponse.Device(
+                    (UUID) identity.get("device_id"), (String) identity.get("device_status")),
+                branches, java.time.Instant.now(), 1, "0.1.0"
+            );
+        } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Organization, user or registered device is inactive or unavailable");
+        }
+    }
+
     public bd.uoms.server.api.SyncChangeResponse changes(Jwt jwt, UUID branchId, long afterSequence, int requestedLimit) {
         if (afterSequence < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cursor must be zero or greater");
         int limit = Math.max(1, Math.min(requestedLimit, 200));
