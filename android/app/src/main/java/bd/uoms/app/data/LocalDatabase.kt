@@ -611,6 +611,7 @@ interface LoanDao {
     suspend fun postAllocatedRepayment(
         repayment: LoanRepaymentEntity,
         allocations: List<LoanRepaymentAllocationEntity>,
+        allowAdvancePayment: Boolean,
         event: OutboxEntity
     ) {
         require(repayment.amountPoisha > 0) { "Repayment must be positive" }
@@ -662,9 +663,12 @@ interface LoanDao {
             require(installment.installmentNumber == allocation.installmentNumber) {
                 "Installment number mismatch"
             }
-            require(installment.dueAtEpochMs <= repayment.occurredAtEpochMs &&
-                installment.status == "DUE") {
-                "Only currently due installments can receive a collection"
+            val isFutureInstallment = installment.dueAtEpochMs > repayment.occurredAtEpochMs
+            require(!isFutureInstallment || allowAdvancePayment) {
+                "Advance collection requires explicit authorization"
+            }
+            require(installment.status == "DUE" || installment.status == "ADVANCE") {
+                "Installment is not open for collection"
             }
             val principalDue = installment.principalDuePoisha
                 ?: error("Legacy installment has no known principal/interest split")
@@ -690,7 +694,7 @@ interface LoanDao {
                 installment.id, repayment.organizationId, repayment.branchId, repayment.loanId,
                 principalPaid, interestPaid, installment.paidAmountPoisha,
                 newPrincipalPaid, newInterestPaid, newPaid,
-                if (newPaid == installment.dueAmountPoisha) "PAID" else "DUE"
+                if (newPaid == installment.dueAmountPoisha) "PAID" else if (isFutureInstallment) "ADVANCE" else "DUE"
             ) == 1) { "Installment changed; retry collection" }
         }
 
