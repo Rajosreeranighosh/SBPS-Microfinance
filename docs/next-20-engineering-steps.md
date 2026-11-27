@@ -27,7 +27,7 @@ This is the execution order for the next UOMS engineering tranche. A step is com
 
 ## Current state
 
-Steps 1–6 have implementation in progress or partial coverage in the repository. In particular, the server currently applies branch-transfer lifecycle events, while most other business event types are only durably stored. Steps 7–20 are not complete. The next work should finish and test the current foundations before broadening financial posting.
+Steps 1–9 have implementation in progress or partial coverage. Steps 10–12 now have initial server-side loan disbursement, repayment and savings handlers with balanced journals and focused unit tests; they still need PostgreSQL integration tests, account-balance controls and full reconciliation before they can be treated as production-complete. Cash expenses/bank movements, KYC application, full master-data download/merge and production operations remain open. Continue with integration tests and the remaining handlers rather than treating these steps as finished.
 
 ## Non-negotiable accounting rules
 
