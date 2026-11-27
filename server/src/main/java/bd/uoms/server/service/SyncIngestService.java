@@ -124,6 +124,7 @@ public class SyncIngestService {
                 event.eventId(), event.eventId(), writeJson(Map.of("eventType", event.eventType())));
             SyncBatchResponse.EventResult domainResult = applyBranchTransfer(event, claimUser);
             if (domainResult == null) domainResult = applyMasterDataEvent(event, claimUser);
+            if (domainResult == null) domainResult = applyFinancialEvent(event, claimUser);
             if (domainResult != null) {
                 results.add(domainResult);
             } else {
@@ -131,6 +132,91 @@ public class SyncIngestService {
             }
         }
         return new SyncBatchResponse(results);
+    }
+
+    private SyncBatchResponse.EventResult applyFinancialEvent(SyncEventRequest event, UUID actorUserId) {
+        if (!Set.of("SAVINGS_DEPOSIT", "SAVINGS_WITHDRAWAL").contains(event.eventType())) return null;
+        var p = event.payload();
+        UUID transactionId;
+        UUID accountId;
+        UUID memberId;
+        long amount;
+        String idempotencyKey;
+        try {
+            transactionId = UUID.fromString(p.path("id").asText());
+            accountId = UUID.fromString(p.path("accountId").asText());
+            memberId = UUID.fromString(p.path("memberId").asText());
+            amount = p.path("amountPoisha").asLong(-1);
+            idempotencyKey = p.path("idempotencyKey").asText("");
+            if (amount <= 0 || idempotencyKey.isBlank() || !transactionId.equals(event.aggregateId())) {
+                throw new IllegalArgumentException();
+            }
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_SAVINGS_TRANSACTION", "Savings transaction payload is invalid");
+        }
+        String type = "SAVINGS_DEPOSIT".equals(event.eventType()) ? "DEPOSIT" : "WITHDRAWAL";
+        if (!type.equals(p.path("transactionType").asText())) {
+            return recordDomainConflict(event, actorUserId, "SAVINGS_TYPE_MISMATCH", "Savings transaction type does not match event type");
+        }
+
+        Map<String, Object> account;
+        try {
+            account = jdbc.queryForMap("""
+                SELECT a.balance_paisa,a.branch_id,a.member_id,p.minimum_balance_paisa
+                FROM server_savings_accounts a
+                JOIN server_savings_products p
+                  ON p.organization_id=a.organization_id AND p.id=a.product_id
+                WHERE a.organization_id=? AND a.id=? AND a.status='ACTIVE' AND p.status='ACTIVE'
+                FOR UPDATE OF a
+                """, event.organizationId(), accountId);
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "SAVINGS_ACCOUNT_NOT_FOUND", "Savings account or product is not active on the server");
+        }
+        UUID accountBranch = (UUID) account.get("branch_id");
+        UUID accountMember = (UUID) account.get("member_id");
+        if (!event.branchId().equals(accountBranch) || !memberId.equals(accountMember)) {
+            return recordDomainConflict(event, actorUserId, "SAVINGS_ACCOUNT_SCOPE_MISMATCH", "Savings account does not belong to the authorized branch/member");
+        }
+        long currentBalance = ((Number) account.get("balance_paisa")).longValue();
+        long minimumBalance = ((Number) account.get("minimum_balance_paisa")).longValue();
+        long nextBalance;
+        try {
+            nextBalance = "DEPOSIT".equals(type) ? Math.addExact(currentBalance, amount) : Math.subtractExact(currentBalance, amount);
+        } catch (ArithmeticException ex) {
+            return recordDomainConflict(event, actorUserId, "SAVINGS_BALANCE_OVERFLOW", "Savings balance arithmetic overflow");
+        }
+        if (nextBalance < minimumBalance) {
+            return recordDomainConflict(event, actorUserId, "SAVINGS_MINIMUM_BALANCE", "Withdrawal would breach the product minimum balance");
+        }
+        int inserted = jdbc.update("""
+            INSERT INTO server_savings_transactions
+              (organization_id,id,branch_id,account_id,member_id,event_id,transaction_type,
+               amount_paisa,balance_after_paisa,idempotency_key,occurred_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT DO NOTHING
+            """, event.organizationId(), transactionId, event.branchId(), accountId, memberId,
+            event.eventId(), type, amount, nextBalance, idempotencyKey, Timestamp.from(event.occurredAt()));
+        if (inserted != 1) {
+            return recordDomainConflict(event, actorUserId, "SAVINGS_IDEMPOTENCY_CONFLICT",
+                "Savings transaction ID or business idempotency key already exists");
+        }
+        int updated = jdbc.update("""
+            UPDATE server_savings_accounts SET balance_paisa=?
+            WHERE organization_id=? AND id=? AND balance_paisa=?
+            """, nextBalance, event.organizationId(), accountId, currentBalance);
+        if (updated != 1) {
+            return recordDomainConflict(event, actorUserId, "SAVINGS_BALANCE_CONFLICT", "Savings balance changed during posting");
+        }
+        if ("DEPOSIT".equals(type)) {
+            postBalancedJournal(event, event.branchId(), "SAVINGS_DEPOSIT",
+                "CASH_ON_HAND", "SAVINGS_LIABILITY", amount, true);
+        } else {
+            postBalancedJournal(event, event.branchId(), "SAVINGS_WITHDRAWAL",
+                "SAVINGS_LIABILITY", "CASH_ON_HAND", amount, true);
+        }
+        jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+            event.organizationId(), event.eventId());
+        return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Savings transaction and balanced journal posted");
     }
 
     private SyncBatchResponse.EventResult applyMasterDataEvent(SyncEventRequest event, UUID actorUserId) {
@@ -384,7 +470,7 @@ public class SyncIngestService {
             if (inserted != 1) {
                 return recordTransferConflict(event, actorUserId, "TRANSFER_ALREADY_EXISTS", "Transfer ID already exists on the server");
             }
-            postTransferJournal(event, sourceBranch, "TRANSFER_INITIATED",
+            postBalancedJournal(event, sourceBranch, "TRANSFER_INITIATED",
                 "INTER_BRANCH_RECEIVABLE", "CASH_ON_HAND", amount, true);
             jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
                 event.organizationId(), event.eventId());
@@ -421,7 +507,7 @@ public class SyncIngestService {
             if (updated != 1) {
                 return recordTransferConflict(event, actorUserId, "TRANSFER_NOT_RECEIVABLE", "Transfer is no longer pending");
             }
-            postTransferJournal(event, destinationBranch, "TRANSFER_RECEIVED",
+            postBalancedJournal(event, destinationBranch, "TRANSFER_RECEIVED",
                 "CASH_ON_HAND", "INTER_BRANCH_PAYABLE", amount, true);
             jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
                 event.organizationId(), event.eventId());
@@ -439,14 +525,14 @@ public class SyncIngestService {
         if (updated != 1) {
             return recordTransferConflict(event, actorUserId, "TRANSFER_NOT_CANCELLABLE", "Only a pending transfer can be cancelled");
         }
-        postTransferJournal(event, sourceBranch, "TRANSFER_CANCELLED",
+        postBalancedJournal(event, sourceBranch, "TRANSFER_CANCELLED",
             "CASH_ON_HAND", "INTER_BRANCH_RECEIVABLE", amount, true);
         jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
             event.organizationId(), event.eventId());
         return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer cancelled and reversal journal posted");
     }
 
-    private void postTransferJournal(
+    private void postBalancedJournal(
         SyncEventRequest event, UUID branchId, String journalType,
         String debitAccountCode, String creditAccountCode, long amount, boolean validateBalance
     ) {
@@ -458,7 +544,7 @@ public class SyncIngestService {
               (organization_id,branch_id,event_id,journal_type,narration,occurred_at)
             VALUES (?,?,?,?,?,?) RETURNING id
             """, UUID.class, event.organizationId(), branchId, event.eventId(), journalType,
-            event.payload().path("description").asText("Inter-branch cash transfer"), Timestamp.from(event.occurredAt()));
+            event.payload().path("description").asText(event.eventType()), Timestamp.from(event.occurredAt()));
         jdbc.update("""
             INSERT INTO server_journal_lines
               (organization_id,journal_entry_id,account_id,debit_paisa,credit_paisa)
@@ -481,9 +567,10 @@ public class SyncIngestService {
             case "CASH_ON_HAND" -> "Cash on hand";
             case "INTER_BRANCH_RECEIVABLE" -> "Inter-branch receivable";
             case "INTER_BRANCH_PAYABLE" -> "Inter-branch payable";
+            case "SAVINGS_LIABILITY" -> "Member savings liability";
             default -> throw new IllegalArgumentException("Unsupported system account code");
         };
-        String accountClass = "INTER_BRANCH_PAYABLE".equals(code) ? "LIABILITY" : "ASSET";
+        String accountClass = Set.of("INTER_BRANCH_PAYABLE", "SAVINGS_LIABILITY").contains(code) ? "LIABILITY" : "ASSET";
         jdbc.update("""
             INSERT INTO server_ledger_accounts
               (organization_id,branch_id,account_code,account_name,account_class,is_system)
