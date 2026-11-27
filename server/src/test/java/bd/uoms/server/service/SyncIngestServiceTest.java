@@ -44,6 +44,53 @@ class SyncIngestServiceTest {
     }
 
     @Test
+    void appliesLoanDisbursementOnlyWithBalancedInstallmentSchedule() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        UUID product = UUID.randomUUID();
+        UUID applicationId = UUID.randomUUID();
+        UUID loanId = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+            .thenReturn(true, true, false, true);
+        when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
+            .thenReturn(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(
+            java.util.Map.of("member_id", member, "product_id", product, "branch_id", branch,
+                "approved_principal_paisa", 10000L, "status", "APPROVED"));
+        var schedule = new ObjectMapper().createArrayNode()
+            .addObject().put("id", UUID.randomUUID().toString()).put("installmentNumber", 1)
+                .put("dueAtEpochMs", 1769904000000L).put("dueAmountPoisha", 5500L)
+                .put("principalDuePoisha", 5000L).put("interestDuePoisha", 500L)
+            .parent().addObject().put("id", UUID.randomUUID().toString()).put("installmentNumber", 2)
+                .put("dueAtEpochMs", 1770508800000L).put("dueAmountPoisha", 5500L)
+                .put("principalDuePoisha", 5000L).put("interestDuePoisha", 500L);
+        var payload = new ObjectMapper().createObjectNode()
+            .put("loanId", loanId.toString())
+            .put("applicationId", applicationId.toString())
+            .put("loanNumber", "LN-001")
+            .put("principalPoisha", 10000L)
+            .put("installmentAmountPoisha", 5500L)
+            .put("totalInterestPoisha", 1000L)
+            .put("totalDuePoisha", 11000L)
+            .put("installmentCount", 2)
+            .set("installments", schedule);
+        SyncEventRequest event = new SyncEventRequest(
+            UUID.randomUUID(), device, org, branch, "LOAN", loanId,
+            "LOAN_DISBURSED", 1, Instant.parse("2026-02-01T10:00:00Z"), payload
+        );
+
+        SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
+            new SyncBatchRequest(List.of(event)));
+
+        assertEquals("APPLIED", response.results().get(0).status());
+        verify(jdbc, times(10)).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void rejectsSavingsWithdrawalThatBreachesMinimumBalance() throws Exception {
         UUID org = UUID.randomUUID();
         UUID user = UUID.randomUUID();
