@@ -49,6 +49,17 @@ internal fun AccountingReportsScreen(bengali: Boolean, onBack: () -> Unit) {
         }
     }
     val endExclusive = parsedRange.getOrNull()?.endExclusiveEpochMs
+    val rangeForTransfers = parsedRange.getOrNull()
+    val transferRows by (if (rangeForTransfers != null)
+        db.loanDao().observeInterBranchTransfers(LOCAL_ORGANIZATION_ID,
+            rangeForTransfers.startInclusiveEpochMs, rangeForTransfers.endExclusiveEpochMs)
+    else kotlinx.coroutines.flow.flowOf(emptyList())).collectAsState(initial = emptyList())
+    val transferReport = remember(transferRows) {
+        runCatching { InterBranchTransferReconciliation.calculate(transferRows.map {
+            InterBranchTransferMovement(it.referenceNumber, it.branchId, it.movementType, it.amountPoisha, it.occurredAtEpochMs)
+        }) }
+    }
+
     val journalRows by (if (endExclusive != null)
         db.generalLedgerDao().observePostedEntriesWithLinesThrough(
             LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, endExclusive
@@ -94,7 +105,8 @@ internal fun AccountingReportsScreen(bengali: Boolean, onBack: () -> Unit) {
                 }
                 "INCOME" -> GeneralLedgerReports.incomeExpenses(domainAccounts, entries, range)
                 "RECEIPTS" -> GeneralLedgerReports.receivePayments(domainAccounts, entries, range)
-                else -> GeneralLedgerReports.balanceSheet(domainAccounts, entries, range.endExclusiveEpochMs)
+                "BALANCE" -> GeneralLedgerReports.balanceSheet(domainAccounts, entries, range.endExclusiveEpochMs)
+                else -> transferReport.getOrThrow()
             }
         }
     }
@@ -129,7 +141,8 @@ internal fun AccountingReportsScreen(bengali: Boolean, onBack: () -> Unit) {
                 "LEDGER" to if (bengali) "খতিয়ান" else "Ledger",
                 "INCOME" to if (bengali) "আয় / ব্যয়" else "Income / expense",
                 "RECEIPTS" to if (bengali) "প্রাপ্তি / প্রদান" else "Receipts / payments",
-                "BALANCE" to if (bengali) "উদ্বৃত্তপত্র" else "Balance sheet"
+                "BALANCE" to if (bengali) "উদ্বৃত্তপত্র" else "Balance sheet",
+                "INTERBRANCH" to if (bengali) "আন্তঃশাখা সমন্বয়" else "Inter-branch reconciliation"
             ).forEach { (key, label) ->
                 FilterChip(
                     selected = reportType == key,
@@ -197,6 +210,29 @@ internal fun AccountingReportsScreen(bengali: Boolean, onBack: () -> Unit) {
                         report.paymentsByAccount.forEach { (id, amount) ->
                             val account = domainAccounts.firstOrNull { it.id == id }
                             Text("${account?.code ?: id} • ${if (bengali) account?.nameBn else account?.nameEn}: ${bdt(amount)}")
+                        }
+                    }
+                    is InterBranchReconciliationReport -> {
+                        Text("${if (bengali) "মোট পাঠানো" else "Total sent"}: ${bdt(report.totalSentPoisha)}")
+                        Text("${if (bengali) "মোট গ্রহণ" else "Total received"}: ${bdt(report.totalReceivedPoisha)}")
+                        Text("${if (bengali) "নিট বকেয়া" else "Net outstanding"}: ${bdt(report.outstandingPoisha)}")
+                        Text("${if (bengali) "মিলেছে" else "Matched"}: ${report.matchedCount}   ${if (bengali) "ব্যতিক্রম" else "Exceptions"}: ${report.exceptionCount}")
+                        report.rows.forEach { row ->
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(row.transferId, style = MaterialTheme.typography.titleSmall)
+                                    Text("From: ${row.sourceBranchId ?: "—"}  To: ${row.destinationBranchId ?: "—"}")
+                                    Text("Sent: ${bdt(row.sentPoisha)}   Received: ${bdt(row.receivedPoisha)}")
+                                    val label = when (row.status) {
+                                        InterBranchTransferStatus.MATCHED -> if (bengali) "মিলেছে" else "Matched"
+                                        InterBranchTransferStatus.MISSING_OUT -> if (bengali) "প্রেরণ রেকর্ড নেই" else "Missing send"
+                                        InterBranchTransferStatus.MISSING_IN -> if (bengali) "গ্রহণ রেকর্ড নেই" else "Missing receive"
+                                        InterBranchTransferStatus.AMOUNT_MISMATCH -> if (bengali) "পরিমাণে অমিল" else "Amount mismatch"
+                                        InterBranchTransferStatus.DUPLICATE -> if (bengali) "ডুপ্লিকেট" else "Duplicate"
+                                    }
+                                    Text(label, color = if (row.status == InterBranchTransferStatus.MATCHED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                }
+                            }
                         }
                     }
                     is BalanceSheetReport -> {
