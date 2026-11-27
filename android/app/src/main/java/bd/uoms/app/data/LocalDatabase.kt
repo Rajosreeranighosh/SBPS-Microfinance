@@ -568,6 +568,9 @@ interface LoanDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCashMovement(movement: BranchCashMovementEntity)
 
+    @Query("SELECT * FROM branch_cash_movements WHERE organizationId = :organizationId AND idempotencyKey = :key LIMIT 1")
+    suspend fun cashMovementByIdempotencyKey(organizationId: String, key: String): BranchCashMovementEntity?
+
     @Transaction
     suspend fun postCashMovement(movement: BranchCashMovementEntity, event: OutboxEntity) {
         require(movement.amountPoisha > 0) { "Amount must be positive" }
@@ -579,6 +582,19 @@ interface LoanDao {
             event.aggregateType == "BRANCH_CASH_MOVEMENT" &&
             event.aggregateId == movement.id && event.eventType == "CASH_MOVEMENT_POSTED") {
             "Outbox event scope mismatch"
+        }
+        val previous = cashMovementByIdempotencyKey(movement.organizationId, movement.idempotencyKey)
+        if (previous != null) {
+            require(previous.id == movement.id && previous.branchId == movement.branchId &&
+                previous.movementType == movement.movementType &&
+                previous.amountPoisha == movement.amountPoisha &&
+                previous.description == movement.description &&
+                previous.counterparty == movement.counterparty &&
+                previous.referenceNumber == movement.referenceNumber &&
+                previous.occurredAtEpochMs == movement.occurredAtEpochMs) {
+                "Idempotency key was already used for a different cash movement"
+            }
+            return
         }
         insertCashMovement(movement)
         insertOutbox(event)
