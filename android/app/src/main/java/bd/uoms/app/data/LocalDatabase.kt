@@ -690,9 +690,9 @@ interface LoanDao {
             occurredAtEpochMs = source.occurredAtEpochMs, reference = transferId,
             narration = source.description, idempotencyKey = "operational:TRANSFER_OUT:$transferId",
             sourceType = "TRANSFER_OUT", sourceId = source.id,
-            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_CLEARING"),
+            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_RECEIVABLE"),
             postings = listOf(
-                Triple("INTER_BRANCH_CLEARING", source.amountPoisha, 0L),
+                Triple("INTER_BRANCH_RECEIVABLE", source.amountPoisha, 0L),
                 Triple("CASH_OR_BANK", 0L, source.amountPoisha)
             )
         )
@@ -701,10 +701,10 @@ interface LoanDao {
             occurredAtEpochMs = destination.occurredAtEpochMs, reference = transferId,
             narration = destination.description, idempotencyKey = "operational:TRANSFER_IN:$transferId",
             sourceType = "TRANSFER_IN", sourceId = destination.id,
-            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_CLEARING"),
+            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_PAYABLE"),
             postings = listOf(
                 Triple("CASH_OR_BANK", destination.amountPoisha, 0L),
-                Triple("INTER_BRANCH_CLEARING", 0L, destination.amountPoisha)
+                Triple("INTER_BRANCH_PAYABLE", 0L, destination.amountPoisha)
             )
         )
         insertCashMovement(source)
@@ -1192,7 +1192,7 @@ private suspend fun LoanDao.postOperationalJournal(
     if (mappings.values.all { it == null }) return
     require(mappings.values.all { it != null }) { "Configure every required accounting role before posting this transaction" }
     val accountIds = mappings.mapValues { (_, mapping) -> mapping!!.accountHeadId }
-    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "BANK_ACCOUNT" to "ASSET", "INTER_BRANCH_CLEARING" to "ASSET", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME", "SAVINGS_LIABILITY" to "LIABILITY", "OPERATING_EXPENSE" to "EXPENSE")
+    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "BANK_ACCOUNT" to "ASSET", "INTER_BRANCH_RECEIVABLE" to "ASSET", "INTER_BRANCH_PAYABLE" to "LIABILITY", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME", "SAVINGS_LIABILITY" to "LIABILITY", "OPERATING_EXPENSE" to "EXPENSE")
     val accounts = accountIds.mapValues { (_, accountId) -> operationalAccount(organizationId, accountId) ?: error("A mapped account is inactive or unavailable") }
     requiredRoles.forEach { role ->
         val account = accounts[role] ?: error("Mapped account missing for $role")
@@ -1323,7 +1323,8 @@ interface GeneralLedgerDao {
     suspend fun saveAccountMapping(mapping: LedgerAccountMappingEntity, event: OutboxEntity) {
         require(mapping.organizationId.isNotBlank() && mapping.accountHeadId.isNotBlank())
         val requiredClass = when (mapping.mappingKey) {
-            "CASH_OR_BANK", "BANK_ACCOUNT", "INTER_BRANCH_CLEARING", "LOAN_PRINCIPAL_RECEIVABLE" -> "ASSET"
+            "CASH_OR_BANK", "BANK_ACCOUNT", "INTER_BRANCH_RECEIVABLE", "LOAN_PRINCIPAL_RECEIVABLE" -> "ASSET"
+            "INTER_BRANCH_PAYABLE" -> "LIABILITY"
             "LOAN_INTEREST_INCOME", "OTHER_INCOME" -> "INCOME"
             "SAVINGS_LIABILITY" -> "LIABILITY"
             "OPERATING_EXPENSE" -> "EXPENSE"
