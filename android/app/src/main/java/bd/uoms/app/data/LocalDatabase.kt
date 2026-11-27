@@ -439,6 +439,25 @@ data class LoanRepaymentEntity(
     val occurredAtEpochMs: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "loan_repayment_allocations",
+    indices = [
+        Index(value = ["organizationId", "repaymentId"]),
+        Index(value = ["installmentId", "repaymentId"], unique = true)
+    ]
+)
+data class LoanRepaymentAllocationEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val repaymentId: String,
+    val loanId: String,
+    val installmentId: String,
+    val installmentNumber: Int,
+    val principalPoisha: Long,
+    val interestPoisha: Long
+)
+
 @Dao
 interface LoanDao {
     @Query("SELECT * FROM loan_products WHERE organizationId = :organizationId ORDER BY code")
@@ -455,6 +474,12 @@ interface LoanDao {
 
     @Query("SELECT * FROM loan_repayments WHERE loanId = :loanId ORDER BY occurredAtEpochMs DESC")
     fun observeRepayments(loanId: String): Flow<List<LoanRepaymentEntity>>
+
+    @Query("SELECT * FROM loan_repayment_allocations WHERE repaymentId = :repaymentId ORDER BY installmentNumber")
+    suspend fun allocationsForRepayment(repaymentId: String): List<LoanRepaymentAllocationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRepaymentAllocations(items: List<LoanRepaymentAllocationEntity>)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertProduct(product: LoanProductEntity)
@@ -577,9 +602,9 @@ interface LoanDao {
 @Database(
     entities = [
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
-        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, OutboxEntity::class
+        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, OutboxEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -659,6 +684,24 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS loan_repayment_allocations (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    organizationId TEXT NOT NULL,
+                    branchId TEXT NOT NULL,
+                    repaymentId TEXT NOT NULL,
+                    loanId TEXT NOT NULL,
+                    installmentId TEXT NOT NULL,
+                    installmentNumber INTEGER NOT NULL,
+                    principalPoisha INTEGER NOT NULL,
+                    interestPoisha INTEGER NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loan_repayment_allocations_organizationId_repaymentId ON loan_repayment_allocations(organizationId, repaymentId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_loan_repayment_allocations_installmentId_repaymentId ON loan_repayment_allocations(installmentId, repaymentId)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -667,7 +710,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
             }
     }
 }
