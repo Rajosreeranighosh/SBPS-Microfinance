@@ -1307,6 +1307,8 @@ private fun LoanCollectionsPanel(
                     "%.2f".format(cashMovements.transferInsPoisha / 100.0))
                 Text((if (bengali) "অন্য শাখায় প্রেরিত" else "Transfers sent") + ": BDT " +
                     "%.2f".format(cashMovements.transferOutsPoisha / 100.0))
+                Text((if (bengali) "ঋণ বিতরণ" else "Loan disbursements") + ": BDT " +
+                    "%.2f".format(cashMovements.loanDisbursementsPoisha / 100.0))
                 if (cashClosing == null) {
                     Text(if (bengali) "খরচ ও ব্যাংক লেনদেন যোগ করুন" else "Record expenses and bank movements",
                         style = MaterialTheme.typography.titleSmall)
@@ -1461,7 +1463,7 @@ private fun LoanCollectionsPanel(
                         runCatching {
                             Math.addExact(it, Math.subtractExact(
                                 Math.addExact(Math.addExact(Math.addExact(cashMovements.loanCollectionsPoisha, cashMovements.savingsDepositsPoisha), cashMovements.bankWithdrawalsPoisha), cashMovements.transferInsPoisha),
-                                Math.addExact(Math.addExact(Math.addExact(cashMovements.savingsWithdrawalsPoisha, cashMovements.expensesPoisha), cashMovements.bankDepositsPoisha), cashMovements.transferOutsPoisha)
+                                Math.addExact(Math.addExact(Math.addExact(Math.addExact(cashMovements.savingsWithdrawalsPoisha, cashMovements.expensesPoisha), cashMovements.bankDepositsPoisha), cashMovements.transferOutsPoisha), cashMovements.loanDisbursementsPoisha)
                             ))
                         }.getOrNull()
                     }
@@ -1501,6 +1503,7 @@ private fun LoanCollectionsPanel(
                                         bankWithdrawalsPoisha = cashMovements.bankWithdrawalsPoisha,
                                         transferInsPoisha = cashMovements.transferInsPoisha,
                                         transferOutsPoisha = cashMovements.transferOutsPoisha,
+                                        loanDisbursementsPoisha = cashMovements.loanDisbursementsPoisha,
                                         expectedClosingPoisha = expected,
                                         countedClosingPoisha = counted,
                                         variancePoisha = variance,
@@ -1523,6 +1526,7 @@ private fun LoanCollectionsPanel(
                                             .put("bankWithdrawalsPoisha", closing.bankWithdrawalsPoisha)
                                             .put("transferInsPoisha", closing.transferInsPoisha)
                                             .put("transferOutsPoisha", closing.transferOutsPoisha)
+                                            .put("loanDisbursementsPoisha", closing.loanDisbursementsPoisha)
                                             .put("expectedClosingPoisha", closing.expectedClosingPoisha)
                                             .put("countedClosingPoisha", closing.countedClosingPoisha)
                                             .put("variancePoisha", closing.variancePoisha)
