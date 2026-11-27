@@ -1125,6 +1125,7 @@ private fun LoanCollectionsPanel(
     var allowAdvance by remember { mutableStateOf(false) }
     var advanceConfirmed by remember { mutableStateOf(false) }
     var showPreview by remember { mutableStateOf(false) }
+    var previewAtEpochMs by remember { mutableStateOf<Long?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
 
@@ -1132,7 +1133,7 @@ private fun LoanCollectionsPanel(
         (amountText.trim().toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
     }.getOrNull()
     val policy = componentOrder?.let { RepaymentAllocationPolicy(it) }
-    val collectionAt = System.currentTimeMillis()
+    val collectionAt = previewAtEpochMs ?: System.currentTimeMillis()
     val plan = if (amountPoisha != null && amountPoisha > 0 && policy != null && selectedLoan != null) {
         runCatching {
             RepaymentAllocationPlanner.plan(
@@ -1181,6 +1182,7 @@ private fun LoanCollectionsPanel(
                             selectedLoanId = loan.id
                             loanMenu = false
                             showPreview = false
+                            previewAtEpochMs = null
                             error = null
                             notice = null
                         }
@@ -1211,7 +1213,7 @@ private fun LoanCollectionsPanel(
             }
             OutlinedTextField(
                 value = amountText,
-                onValueChange = { amountText = it; showPreview = false; error = null },
+                onValueChange = { amountText = it; showPreview = false; previewAtEpochMs = null; error = null },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text(if (bengali) "আদায়ের পরিমাণ (BDT) *" else "Collection amount (BDT) *") }
@@ -1224,6 +1226,7 @@ private fun LoanCollectionsPanel(
                         componentOrder = RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL
                         policyConfirmed = false
                         showPreview = false
+                        previewAtEpochMs = null
                     },
                     label = { Text(if (bengali) "সুদ আগে" else "Interest first") }
                 )
@@ -1238,7 +1241,7 @@ private fun LoanCollectionsPanel(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = policyConfirmed, onCheckedChange = { policyConfirmed = it; showPreview = false })
+                Checkbox(checked = policyConfirmed, onCheckedChange = { policyConfirmed = it; showPreview = false; previewAtEpochMs = null })
                 Text(if (bengali) "এই বণ্টন-নীতি প্রতিষ্ঠান কর্তৃক অনুমোদিত" else "This allocation order is approved by the institution")
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1246,12 +1249,14 @@ private fun LoanCollectionsPanel(
                     allowAdvance = it
                     advanceConfirmed = false
                     showPreview = false
+                    previewAtEpochMs = null
+                    previewAtEpochMs = null
                 })
                 Text(if (bengali) "ভবিষ্যৎ কিস্তিতে অগ্রিম আদায় অনুমোদন" else "Allow advance collection on future installments")
             }
             if (allowAdvance) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = advanceConfirmed, onCheckedChange = { advanceConfirmed = it; showPreview = false })
+                    Checkbox(checked = advanceConfirmed, onCheckedChange = { advanceConfirmed = it; showPreview = false; previewAtEpochMs = null })
                     Text(if (bengali) "অগ্রিম আদায় নীতি প্রতিষ্ঠান কর্তৃক অনুমোদিত" else "Advance collection is approved by the institution")
                 }
             }
@@ -1263,6 +1268,7 @@ private fun LoanCollectionsPanel(
             )
             Button(
                 onClick = {
+                    previewAtEpochMs = System.currentTimeMillis()
                     showPreview = true
                     if (plan == null) error = if (bengali) "প্রিভিউ তৈরি হয়নি; পরিমাণ, কিস্তি ও নীতি যাচাই করুন।" else "Preview unavailable; check amount, installments and policy."
                     else error = null
@@ -1296,7 +1302,7 @@ private fun LoanCollectionsPanel(
                                 val collectionAmount = amountPoisha ?: throw IllegalArgumentException("Enter a valid amount")
                                 val repaymentId = UUID.randomUUID().toString()
                                 val idempotencyKey = UUID.randomUUID().toString()
-                                val occurredAt = System.currentTimeMillis()
+                                val occurredAt = collectionAt
                                 val principalTotal = chosenPlan.allocations.fold(0L) { total, item ->
                                     Math.addExact(total, item.principalPoisha)
                                 }
