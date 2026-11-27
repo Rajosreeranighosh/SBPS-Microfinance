@@ -100,6 +100,7 @@ private fun printReceipt(context: Context, title: String, receiptText: String) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bd.uoms.app.sync.SyncScheduler.schedule(applicationContext)
         setContent { UomsApp() }
     }
 }
