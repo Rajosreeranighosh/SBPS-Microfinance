@@ -102,17 +102,31 @@ class OutboxSyncWorker(
         val aggregateId = runCatching { UUID.fromString(event.aggregateId).toString() }
             .getOrElse { throw IllegalStateException("Event ${event.id} has a non-UUID aggregate ID") }
         val payload = JSONObject(event.payloadJson)
+        val branchId = resolveBranchId(credentials, event, payload)
         return JSONObject()
             .put("eventId", UUID.fromString(event.id).toString())
             .put("deviceId", credentials.deviceId)
             .put("organizationId", credentials.organizationId)
-            .put("branchId", credentials.branchId)
+            .put("branchId", branchId)
             .put("aggregateType", event.aggregateType)
             .put("aggregateId", aggregateId)
             .put("eventType", event.eventType)
             .put("schemaVersion", event.schemaVersion)
             .put("occurredAt", Instant.ofEpochMilli(event.createdAtEpochMs).toString())
             .put("payload", payload)
+    }
+
+    private fun resolveBranchId(credentials: SyncCredentials, event: OutboxEntity, payload: JSONObject): String {
+        val explicit = payload.optString("branchId").takeIf { it.isNotBlank() }
+        val transferBranch = when (event.eventType) {
+            "CASH_TRANSFER_INITIATED", "CASH_TRANSFER_CANCELLED" ->
+                payload.optString("sourceBranchId").takeIf { it.isNotBlank() }
+            "CASH_TRANSFER_RECEIVED" ->
+                payload.optString("destinationBranchId").takeIf { it.isNotBlank() }
+            else -> null
+        }
+        val resolved = explicit ?: transferBranch ?: credentials.branchId
+        return UUID.fromString(resolved).toString()
     }
 
     companion object {
