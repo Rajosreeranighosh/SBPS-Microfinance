@@ -168,7 +168,7 @@ public class SyncIngestService {
         catch (Exception ex) { throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Required token claim missing: " + name); }
     }
 
-    private byte[] payloadHash(SyncEventRequest event) {
+    byte[] payloadHash(SyncEventRequest event) {
         try {
             Map<String, Object> envelope = new TreeMap<>();
             envelope.put("aggregateId", event.aggregateId());
