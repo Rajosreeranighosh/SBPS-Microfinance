@@ -43,7 +43,7 @@ class OutboxSyncWorker(
             }
             var retryable = false
             val now = System.currentTimeMillis()
-            pending.forEach { event ->
+            validEvents.forEach { event ->
                 val result = byId[event.id]
                 if (result == null) {
                     dao.recordFailure(event.id, "Server omitted event acknowledgement")
