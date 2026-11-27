@@ -865,6 +865,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
     val products by dao.observeProducts(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
     val applications by dao.observeApplications(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
     val members by db.memberDao().observeMembers(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    val fieldOfficers by db.fieldOfficerDao().observeOfficers(LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID).collectAsState(initial = emptyList())
     var tab by remember { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
