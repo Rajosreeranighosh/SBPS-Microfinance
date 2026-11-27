@@ -1183,7 +1183,7 @@ private fun LoanCollectionsPanel(
     }.collectAsState(initial = emptyList())
     val cashMovements by dao.observeBranchCashMovements(
         LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportStart, reportEnd
-    ).collectAsState(initial = bd.uoms.app.data.BranchCashMovementSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L))
+    ).collectAsState(initial = bd.uoms.app.data.BranchCashMovementSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L))
     val cashClosing by dao.observeCashDayClosing(
         LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportDate.toString()
     ).collectAsState(initial = null)
