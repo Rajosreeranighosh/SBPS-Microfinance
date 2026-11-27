@@ -70,7 +70,7 @@ class SyncIngestServiceTest {
         UUID destination = UUID.randomUUID();
         UUID transferId = UUID.randomUUID();
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-            .thenReturn(true, true, true, true, true);
+            .thenReturn(true, true, true, true, true, true, true);
         when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
             .thenReturn(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
