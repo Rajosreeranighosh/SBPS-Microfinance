@@ -37,6 +37,10 @@ object LoanDisbursementScheduleFactory {
                 dueAtEpochMs = date.dueAtEpochMs,
                 dueAmountPoisha = amount.totalDuePoisha,
                 paidAmountPoisha = 0L,
+                principalDuePoisha = amount.principalPoisha,
+                interestDuePoisha = amount.interestPoisha,
+                principalPaidPoisha = 0L,
+                interestPaidPoisha = 0L,
                 status = "DUE"
             )
         }
