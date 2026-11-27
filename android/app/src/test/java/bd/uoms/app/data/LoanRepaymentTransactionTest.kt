@@ -129,6 +129,33 @@ class LoanRepaymentTransactionTest {
     )
 
 
+
+    private suspend fun configureOperationalLedger(includeInterest: Boolean = true) {
+        val ledger = database.generalLedgerDao()
+        val heads = listOf(
+            LedgerAccountHeadEntity(id = "auto-cash", organizationId = "org-1", code = "1100",
+                nameBn = "নগদ", nameEn = "Cash", accountClass = "ASSET", normalSide = "DEBIT", isCashOrBank = true),
+            LedgerAccountHeadEntity(id = "auto-loan", organizationId = "org-1", code = "1200",
+                nameBn = "ঋণ পাওনা", nameEn = "Loan receivable", accountClass = "ASSET", normalSide = "DEBIT"),
+            LedgerAccountHeadEntity(id = "auto-interest", organizationId = "org-1", code = "4100",
+                nameBn = "সুদ আয়", nameEn = "Interest income", accountClass = "INCOME", normalSide = "CREDIT")
+        )
+        heads.forEach { head ->
+            ledger.createAccountHead(head, OutboxEntity(organizationId = "org-1", aggregateType = "ACCOUNT_HEAD",
+                aggregateId = head.id, eventType = "ACCOUNT_HEAD_CREATED", payloadJson = "{}"))
+        }
+        val mappings = listOf(
+            "CASH_OR_BANK" to "auto-cash",
+            "LOAN_PRINCIPAL_RECEIVABLE" to "auto-loan"
+        ) + if (includeInterest) listOf("LOAN_INTEREST_INCOME" to "auto-interest") else emptyList()
+        mappings.forEach { (key, accountId) ->
+            ledger.saveAccountMapping(LedgerAccountMappingEntity(organizationId = "org-1",
+                mappingKey = key, accountHeadId = accountId),
+                OutboxEntity(organizationId = "org-1", aggregateType = "ACCOUNT_MAPPING",
+                    aggregateId = key, eventType = "ACCOUNT_MAPPING_UPDATED", payloadJson = "{}"))
+        }
+    }
+
     @Test
     fun balancedJournalPersistsAtomicallyAndIsIdempotent() = runBlocking {
         val ledger = database.generalLedgerDao()
@@ -621,4 +648,50 @@ class LoanRepaymentTransactionTest {
         assertEquals(1, database.outboxDao().pending().size)
     }
 
+    @Test
+    fun disbursementCreatesBalancedJournalAtomicallyWhenMappingsConfigured() = runBlocking {
+        configureOperationalLedger(includeInterest = false)
+        val application = LoanApplicationEntity(id = "app-ledger", organizationId = "org-1", branchId = "branch-1",
+            memberId = "member-1", productId = "product-1", applicationNumber = "APP-LEDGER",
+            requestedPrincipalPoisha = 1_000, requestedTermMonths = 1, status = "APPROVED", approvedPrincipalPoisha = 1_000)
+        dao.insertApplication(application)
+        val disbursedLoan = loan().copy(id = "loan-ledger", applicationId = application.id,
+            loanNumber = "L-LEDGER", disbursedAtEpochMs = 700L)
+        val schedule = listOf(installment(id = "installment-ledger", loanId = disbursedLoan.id))
+        dao.disburseLoan(application.id, disbursedLoan, schedule, OutboxEntity(organizationId = "org-1",
+            aggregateType = "LOAN", aggregateId = disbursedLoan.id, eventType = "LOAN_DISBURSED", payloadJson = "{}"))
+        val ledger = database.generalLedgerDao()
+        val journal = ledger.findByIdempotency("org-1", "operational:LOAN_DISBURSEMENT:loan-ledger")!!
+        val lines = ledger.linesForEntry(journal.id)
+        assertEquals(1_000L, lines.sumOf { it.debitPoisha })
+        assertEquals(1_000L, lines.sumOf { it.creditPoisha })
+        assertEquals("auto-loan", lines.single { it.debitPoisha > 0 }.accountHeadId)
+        assertEquals("auto-cash", lines.single { it.creditPoisha > 0 }.accountHeadId)
+    }
+
+    @Test
+    fun repaymentCreatesPrincipalAndInterestJournalAtomically() = runBlocking {
+        configureOperationalLedger()
+        dao.postAllocatedRepayment(repayment(), listOf(allocation()), allowAdvancePayment = false, event())
+        val ledger = database.generalLedgerDao()
+        val journal = ledger.findByIdempotency("org-1", "operational:LOAN_REPAYMENT:repayment-1")!!
+        val lines = ledger.linesForEntry(journal.id)
+        assertEquals(1_100L, lines.sumOf { it.debitPoisha })
+        assertEquals(1_100L, lines.sumOf { it.creditPoisha })
+        assertEquals(1_000L, lines.single { it.accountHeadId == "auto-loan" }.creditPoisha)
+        assertEquals(100L, lines.single { it.accountHeadId == "auto-interest" }.creditPoisha)
+        assertEquals(1_100L, lines.single { it.accountHeadId == "auto-cash" }.debitPoisha)
+    }
+
+    @Test
+    fun partialLedgerMappingRejectsOperationalPostingWithoutPartialWrites() = runBlocking {
+        configureOperationalLedger(includeInterest = false)
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { dao.postAllocatedRepayment(repayment(), listOf(allocation()), false, event()) }
+        }
+        assertEquals(1_000L, dao.loanById("loan-1")!!.outstandingPoisha)
+        assertEquals(0, dao.observeRepayments("loan-1").first().size)
+        assertEquals(null, database.generalLedgerDao().findByIdempotency("org-1",
+            "operational:LOAN_REPAYMENT:repayment-1"))
+    }
 }
