@@ -52,11 +52,14 @@ class SyncIngestServiceTest {
         UUID member = UUID.randomUUID();
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(true, true);
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        var payload = new ObjectMapper().createObjectNode()
+            .put("id", member.toString())
+            .put("branchId", branch.toString())
+            .put("memberNumber", "M-001")
+            .put("nameBn", "Member One");
         SyncEventRequest event = new SyncEventRequest(
             UUID.randomUUID(), device, org, branch, "MEMBER", member,
-            "MEMBER_CREATED", 1, Instant.now(),
-            new ObjectMapper().readTree("{\"id\":\"" + member + "\\",\"branchId\":\"" + branch +
-                "\\",\"memberNumber\":\"M-001\",\"nameBn\":\"Member One\"}")
+            "MEMBER_CREATED", 1, Instant.now(), payload
         );
 
         SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
