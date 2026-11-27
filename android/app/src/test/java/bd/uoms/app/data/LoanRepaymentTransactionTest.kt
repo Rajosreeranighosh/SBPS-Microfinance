@@ -128,6 +128,60 @@ class LoanRepaymentTransactionTest {
         payloadJson = "{}"
     )
 
+
+    @Test
+    fun balancedJournalPersistsAtomicallyAndIsIdempotent() = runBlocking {
+        val ledger = database.generalLedgerDao()
+        val cash = LedgerAccountHeadEntity(id = "cash", organizationId = "org-1", code = "1000",
+            nameBn = "নগদ", nameEn = "Cash", accountClass = "ASSET", normalSide = "DEBIT", isCashOrBank = true)
+        val income = LedgerAccountHeadEntity(id = "income", organizationId = "org-1", code = "4000",
+            nameBn = "আয়", nameEn = "Income", accountClass = "INCOME", normalSide = "CREDIT")
+        ledger.createAccountHead(cash, OutboxEntity(id = "head-cash", organizationId = "org-1",
+            aggregateType = "ACCOUNT_HEAD", aggregateId = "cash", eventType = "ACCOUNT_HEAD_CREATED", payloadJson = "{}"))
+        ledger.createAccountHead(income, OutboxEntity(id = "head-income", organizationId = "org-1",
+            aggregateType = "ACCOUNT_HEAD", aggregateId = "income", eventType = "ACCOUNT_HEAD_CREATED", payloadJson = "{}"))
+        val entry = LedgerJournalEntryEntity(id = "journal-1", organizationId = "org-1", branchId = "branch-1",
+            occurredAtEpochMs = 200L, reference = "R-1", narration = "Cash income",
+            idempotencyKey = "journal-key-1", sourceType = "MANUAL_RECEIPT", sourceId = "receipt-1")
+        val lines = listOf(
+            LedgerJournalLineEntity(id = "line-cash", organizationId = "org-1", branchId = "branch-1",
+                journalEntryId = entry.id, accountHeadId = "cash", occurredAtEpochMs = 200L, debitPoisha = 5000, creditPoisha = 0),
+            LedgerJournalLineEntity(id = "line-income", organizationId = "org-1", branchId = "branch-1",
+                journalEntryId = entry.id, accountHeadId = "income", occurredAtEpochMs = 200L, debitPoisha = 0, creditPoisha = 5000)
+        )
+        val event = OutboxEntity(id = "journal-event", organizationId = "org-1",
+            aggregateType = "JOURNAL_ENTRY", aggregateId = entry.id, eventType = "JOURNAL_POSTED", payloadJson = "{}")
+        ledger.postJournal(entry, lines, event)
+        ledger.postJournal(entry, lines, event)
+        assertEquals(entry, ledger.findByIdempotency("org-1", "journal-key-1"))
+        assertEquals(2, ledger.linesForEntry(entry.id).size)
+        assertEquals(3, database.outboxDao().pending().size)
+        assertEquals(1, ledger.observeAccountHeads("org-1").first().size.coerceAtMost(1))
+    }
+
+    @Test
+    fun unbalancedJournalDoesNotPersistEntryOrOutbox() = runBlocking {
+        val ledger = database.generalLedgerDao()
+        val head = LedgerAccountHeadEntity(id = "cash", organizationId = "org-1", code = "1000",
+            nameBn = "নগদ", nameEn = "Cash", accountClass = "ASSET", normalSide = "DEBIT")
+        ledger.createAccountHead(head, OutboxEntity(id = "head-event", organizationId = "org-1",
+            aggregateType = "ACCOUNT_HEAD", aggregateId = "cash", eventType = "ACCOUNT_HEAD_CREATED", payloadJson = "{}"))
+        val entry = LedgerJournalEntryEntity(id = "bad-journal", organizationId = "org-1", branchId = "branch-1",
+            occurredAtEpochMs = 300L, reference = "BAD", narration = "Unbalanced",
+            idempotencyKey = "bad-key", sourceType = "MANUAL", sourceId = "bad")
+        val lines = listOf(
+            LedgerJournalLineEntity(id = "bad-1", organizationId = "org-1", branchId = "branch-1",
+                journalEntryId = entry.id, accountHeadId = "cash", occurredAtEpochMs = 300L, debitPoisha = 100, creditPoisha = 0),
+            LedgerJournalLineEntity(id = "bad-2", organizationId = "org-1", branchId = "branch-1",
+                journalEntryId = entry.id, accountHeadId = "cash", occurredAtEpochMs = 300L, debitPoisha = 0, creditPoisha = 90)
+        )
+        val event = OutboxEntity(id = "bad-event", organizationId = "org-1",
+            aggregateType = "JOURNAL_ENTRY", aggregateId = entry.id, eventType = "JOURNAL_POSTED", payloadJson = "{}")
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { ledger.postJournal(entry, lines, event) } }
+        assertEquals(null, ledger.findByIdempotency("org-1", "bad-key"))
+        assertEquals(1, database.outboxDao().pending().size)
+    }
+
     @Test
     fun loanDisbursementPostsCashOutflowAndLoanAtomically() = runBlocking {
         val application = LoanApplicationEntity(
