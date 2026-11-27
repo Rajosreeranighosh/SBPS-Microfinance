@@ -25,7 +25,8 @@ private data class MappingRole(
 )
 
 private val MAPPING_ROLES = listOf(
-    MappingRole("CASH_OR_BANK", "ASSET", true, "Cash / Bank", "নগদ / ব্যাংক"),
+    MappingRole("CASH_OR_BANK", "ASSET", true, "Branch cash account", "শাখার নগদ হিসাব"),
+    MappingRole("BANK_ACCOUNT", "ASSET", true, "Bank account", "ব্যাংক হিসাব"),
     MappingRole("LOAN_PRINCIPAL_RECEIVABLE", "ASSET", false, "Loan principal receivable", "ঋণের আসল পাওনা"),
     MappingRole("LOAN_INTEREST_INCOME", "INCOME", false, "Loan interest income", "ঋণের সুদ আয়"),
     MappingRole("SAVINGS_LIABILITY", "LIABILITY", false, "Member savings liability", "সদস্য সঞ্চয় দায়"),
@@ -148,7 +149,7 @@ internal fun AccountingMappingsScreen(bengali: Boolean, onBack: () -> Unit) {
             message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
             Text(
                 if (bengali) "সতর্কতা: খাত সংযোগ সংরক্ষিত হলেও লেনদেনগুলো এখনো স্বয়ংক্রিয়ভাবে জার্নালে পোস্ট হয় না।"
-                else "Note: Configured mappings enable automatic journal posting for loan disbursements, allocated loan repayments, savings deposits/withdrawals, and branch expenses. Other cash/bank movements are not yet journal-integrated.",
+                else "Note: Configured mappings enable automatic journal posting for loan disbursements, allocated loan repayments, savings deposits/withdrawals, and branch expenses. Other cash/bank movements and inter-branch transfers are not yet journal-integrated. Bank deposits and withdrawals require separate branch-cash and bank-account mappings.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
