@@ -100,8 +100,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val LOCAL_ORGANIZATION_ID = "local-demo-organization"
-private const val LOCAL_BRANCH_ID = "local-demo-branch"
+internal const val LOCAL_ORGANIZATION_ID = "local-demo-organization"
+internal const val LOCAL_BRANCH_ID = "local-demo-branch"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
