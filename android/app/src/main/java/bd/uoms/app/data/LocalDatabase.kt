@@ -931,6 +931,9 @@ interface LoanDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertBranchCashTransfer(transfer: BranchCashTransferEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertServerBranchTransfers(transfers: List<BranchCashTransferEntity>)
+
     @Query("UPDATE branch_cash_transfers SET status = 'RECEIVED', receivedAtEpochMs = :receivedAt WHERE organizationId = :organizationId AND id = :transferId AND status = 'PENDING' AND destinationBranchId = :destinationBranchId")
     suspend fun markBranchCashTransferReceived(organizationId: String, transferId: String, destinationBranchId: String, receivedAt: Long): Int
 
