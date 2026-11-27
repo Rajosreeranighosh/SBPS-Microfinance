@@ -23,6 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import bd.uoms.app.sync.SyncCredentials
+import bd.uoms.app.sync.SyncCredentialsStore
+import bd.uoms.app.sync.SyncScheduler
 import androidx.room.withTransaction
 import bd.uoms.app.data.LocalDatabase
 import bd.uoms.app.data.MemberEntity
@@ -119,9 +123,12 @@ private fun UomsApp() {
     var showAccounting by remember { mutableStateOf(false) }
     var showReports by remember { mutableStateOf(false) }
     var showMappings by remember { mutableStateOf(false) }
+    var showSyncSettings by remember { mutableStateOf(false) }
 
     MaterialTheme {
-        if (showMappings) {
+        if (showSyncSettings) {
+            SyncSettingsScreen(bengali = bengali, onBack = { showSyncSettings = false })
+        } else if (showMappings) {
             AccountingMappingsScreen(bengali = bengali, onBack = { showMappings = false })
         } else if (showReports) {
             AccountingReportsScreen(bengali = bengali, onBack = { showReports = false })
@@ -167,6 +174,14 @@ private fun UomsApp() {
                     modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    OutlinedCard(onClick = { showSyncSettings = true }, modifier = Modifier.fillMaxWidth()) {
+                        ListItem(
+                            headlineContent = { Text(if (bengali) "ডিভাইস সিঙ্ক সেটিংস" else "Device synchronization") },
+                            supportingContent = { Text(if (bengali) "সার্ভার সংযোগ, ডিভাইস পরিচয় ও অফলাইন আউটবক্স" else "Server connection, device identity and offline outbox") },
+                            leadingContent = { Icon(Icons.Default.Sync, contentDescription = null) },
+                            trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) }
+                        )
+                    }
                     OutlinedCard(onClick = { showReports = true }, modifier = Modifier.fillMaxWidth()) {
                         ListItem(
                             headlineContent = { Text(if (bengali) "হিসাব প্রতিবেদন" else "Accounting reports") },
@@ -2269,4 +2284,88 @@ private fun MemberKycEditorDialog(
             TextButton(onClick = onDismiss) { Text(if (bengali) "বন্ধ" else "Close") }
         }
     )
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember { SyncCredentialsStore(context) }
+    val existing = remember { store.load() }
+    var baseUrl by remember { mutableStateOf(existing?.baseUrl ?: "") }
+    var organizationId by remember { mutableStateOf(existing?.organizationId ?: "") }
+    var branchId by remember { mutableStateOf(existing?.branchId ?: "") }
+    var deviceId by remember { mutableStateOf(existing?.deviceId ?: "") }
+    var userId by remember { mutableStateOf(existing?.userId ?: "") }
+    var accessToken by remember { mutableStateOf(existing?.accessToken ?: "") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (bengali) "সিঙ্ক কনফিগারেশন" else "Sync configuration") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = if (bengali) "ফিরে যান" else "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                if (bengali) "প্রশাসকের কাছ থেকে HTTPS API ঠিকানা, UUID এবং স্বল্পমেয়াদি access token নিন।"
+                else "Obtain the HTTPS API URL, UUIDs and a short-lived access token from your administrator.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            OutlinedTextField(baseUrl, { baseUrl = it }, Modifier.fillMaxWidth(), label = { Text("HTTPS API URL") }, singleLine = true)
+            OutlinedTextField(organizationId, { organizationId = it }, Modifier.fillMaxWidth(), label = { Text("Organization UUID") }, singleLine = true)
+            OutlinedTextField(branchId, { branchId = it }, Modifier.fillMaxWidth(), label = { Text("Branch UUID") }, singleLine = true)
+            OutlinedTextField(deviceId, { deviceId = it }, Modifier.fillMaxWidth(), label = { Text("Registered device UUID") }, singleLine = true)
+            OutlinedTextField(userId, { userId = it }, Modifier.fillMaxWidth(), label = { Text("User UUID") }, singleLine = true)
+            OutlinedTextField(
+                accessToken, { accessToken = it }, Modifier.fillMaxWidth(),
+                label = { Text(if (bengali) "Access token" else "Access token") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true
+            )
+            message?.let {
+                Text(it, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
+            Button(
+                onClick = {
+                    try {
+                        store.save(SyncCredentials(baseUrl, organizationId, branchId, deviceId, userId, accessToken))
+                        SyncScheduler.runNow(context)
+                        message = if (bengali) "সিঙ্ক কনফিগারেশন নিরাপদে সংরক্ষিত হয়েছে।" else "Sync configuration saved securely. A sync attempt has been queued."
+                        isError = false
+                    } catch (e: Exception) {
+                        message = e.message ?: "Invalid sync configuration"
+                        isError = true
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (bengali) "সংরক্ষণ ও সিঙ্ক" else "Save and sync") }
+            OutlinedButton(
+                onClick = {
+                    store.clear()
+                    accessToken = ""
+                    message = if (bengali) "ডিভাইসের সিঙ্ক পরিচয় মুছে ফেলা হয়েছে।" else "Device sync credentials cleared."
+                    isError = false
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (bengali) "ডিভাইস সংযোগ বিচ্ছিন্ন করুন" else "Disconnect device") }
+            Text(
+                if (bengali) "টোকেন Android Keystore-এ সুরক্ষিত AES-GCM কী দিয়ে এনক্রিপ্ট করা থাকে। শুধুমাত্র HTTPS সার্ভার ব্যবহার করুন।"
+                else "The token is encrypted using an AES-GCM key held by Android Keystore. Use HTTPS only.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
