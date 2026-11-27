@@ -44,6 +44,29 @@ class SyncIngestServiceTest {
     }
 
     @Test
+    void appliesMemberMasterDataOnlyAfterSchemaAndBranchValidation() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(true, true);
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        SyncEventRequest event = new SyncEventRequest(
+            UUID.randomUUID(), device, org, branch, "MEMBER", member,
+            "MEMBER_CREATED", 1, Instant.now(),
+            new ObjectMapper().readTree("{\\"id\\":\\"" + member + "\\\",\\"branchId\\":\\"" + branch +
+                "\\\",\\"memberNumber\\":\\"M-001\\",\\"nameBn\\":\\"Member One\\"}")
+        );
+
+        SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
+            new SyncBatchRequest(List.of(event)));
+
+        assertEquals("APPLIED", response.results().get(0).status());
+        verify(jdbc, times(3)).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void rejectsUnknownOrIncompleteEventContractBeforePersisting() throws Exception {
         UUID org = UUID.randomUUID();
         UUID user = UUID.randomUUID();
