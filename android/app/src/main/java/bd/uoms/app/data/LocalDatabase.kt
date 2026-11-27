@@ -219,7 +219,8 @@ abstract class LocalDatabase : RoomDatabase() {
     abstract fun centerDao(): CenterDao
     abstract fun fieldOfficerDao(): FieldOfficerDao
     abstract fun memberGroupDao(): MemberGroupDao
-    abstract fun outboxDao(): OutboxDao\n    abstract fun savingsDao(): SavingsDao
+    abstract fun outboxDao(): OutboxDao
+    abstract fun savingsDao(): SavingsDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
