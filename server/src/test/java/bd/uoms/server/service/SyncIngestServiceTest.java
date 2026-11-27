@@ -27,13 +27,16 @@ class SyncIngestServiceTest {
         UUID user = UUID.randomUUID();
         UUID device = UUID.randomUUID();
         UUID branch = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(true, true);
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
 
+        var payload = new ObjectMapper().createObjectNode()
+            .put("memberId", member.toString())
+            .put("kycStatus", "PENDING");
         SyncEventRequest event = new SyncEventRequest(
-            UUID.randomUUID(), device, org, branch, "LOAN_REPAYMENT",
-            UUID.randomUUID(), "REPAYMENT_POSTED", 1, Instant.now(),
-            new ObjectMapper().readTree("{\"repaymentId\":\"00000000-0000-0000-0000-000000000001\",\"receiptNumber\":\"R-1\",\"loanId\":\"00000000-0000-0000-0000-000000000002\",\"amountPoisha\":25000,\"idempotencyKey\":\"K-1\"}")
+            UUID.randomUUID(), device, org, branch, "MEMBER_KYC",
+            member, "MEMBER_KYC_PROFILE_SAVED", 1, Instant.now(), payload
         );
 
         SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
