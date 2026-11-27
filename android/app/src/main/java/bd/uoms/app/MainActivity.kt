@@ -20,7 +20,7 @@ import bd.uoms.app.data.MemberEntity
 import bd.uoms.app.data.OutboxEntity
 import bd.uoms.app.data.CenterEntity
 import bd.uoms.app.data.FieldOfficerEntity
-import bd.uoms.app.data.MemberGroupEntity
+import bd.uoms.app.data.MemberGroupEntity\nimport bd.uoms.app.data.SavingsProductEntity\nimport bd.uoms.app.data.SavingsAccountEntity\nimport bd.uoms.app.data.SavingsTransactionEntity
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -39,10 +39,10 @@ private const val LOCAL_BRANCH_ID = "local-demo-branch"
 private fun UomsApp() {
     var bengali by remember { mutableStateOf(true) }
     var showMembers by remember { mutableStateOf(false) }
-    var showStructure by remember { mutableStateOf(false) }
+    var showStructure by remember { mutableStateOf(false) }\n    var showSavings by remember { mutableStateOf(false) }
 
     MaterialTheme {
-        if (showMembers) {
+        if (showSavings) {\n            SavingsManagementScreen(bengali = bengali, onBack = { showSavings = false })\n        } else if (showMembers) {
             MemberManagementScreen(
                 bengali = bengali,
                 onBack = { showMembers = false }
@@ -122,6 +122,18 @@ private fun UomsApp() {
                             Column(Modifier.weight(1f)) {
                                 Text(if (bengali) "কেন্দ্র, দল ও মাঠকর্মী" else "Centers, groups & field officers", style = MaterialTheme.typography.titleMedium)
                                 Text(if (bengali) "কেন্দ্র তৈরি, দল গঠন ও কর্মী নির্ধারণ" else "Create centers, groups and assign officers", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null)
+                        }
+                    }
+
+                    Card(onClick = { showSavings = true }, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Savings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(if (bengali) "সঞ্চয় ব্যবস্থাপনা" else "Savings management", style = MaterialTheme.typography.titleMedium)
+                                Text(if (bengali) "সঞ্চয় পণ্য, হিসাব, জমা ও উত্তোলন" else "Products, accounts, deposits and withdrawals", style = MaterialTheme.typography.bodySmall)
                             }
                             Icon(Icons.Default.ChevronRight, contentDescription = null)
                         }
@@ -524,6 +536,188 @@ private fun OrganizationStructureScreen(bengali: Boolean, onBack: () -> Unit) {
             dismissButton = {
                 TextButton(onClick = { showDialog = false; error = null }) { Text(if (bengali) "বাতিল" else "Cancel") }
             }
+        )
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val db = remember { LocalDatabase.get(context) }
+    val scope = rememberCoroutineScope()
+    val products by db.savingsDao().observeProducts(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    val accounts by db.savingsDao().observeAccounts(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    val members by db.memberDao().observeMembers(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    var tab by remember { mutableIntStateOf(0) }
+    var dialog by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var nameBn by remember { mutableStateOf("") }
+    var nameEn by remember { mutableStateOf("") }
+    var minBalance by remember { mutableStateOf("0") }
+    var rate by remember { mutableStateOf("0") }
+    var accountNo by remember { mutableStateOf("") }
+    var selectedMember by remember { mutableStateOf<MemberEntity?>(null) }
+    var selectedProduct by remember { mutableStateOf<SavingsProductEntity?>(null) }
+    var selectedAccount by remember { mutableStateOf<SavingsAccountEntity?>(null) }
+    var amount by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun reset() {
+        code = ""; nameBn = ""; nameEn = ""; minBalance = "0"; rate = "0"; accountNo = ""
+        selectedMember = null; selectedProduct = null; selectedAccount = null; amount = ""; error = null; menu = ""
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (bengali) "সঞ্চয় ব্যবস্থাপনা" else "Savings management") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } },
+                actions = {
+                    TextButton(onClick = { reset(); dialog = if (tab == 0) "PRODUCT" else "ACCOUNT" }) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Text(if (bengali) "নতুন" else "Add")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(if (bengali) "সঞ্চয় পণ্য" else "Products") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (bengali) "হিসাব" else "Accounts") })
+            }
+            Spacer(Modifier.height(12.dp))
+            if (tab == 0) {
+                Text(if (bengali) "সক্রিয় সঞ্চয় পণ্য: ${products.size}" else "Active savings products: ${products.size}")
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(products, key = { it.id }) { p ->
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            ListItem(
+                                headlineContent = { Text(p.nameBn) },
+                                supportingContent = { Text("${p.code} • ${p.nameEn.orEmpty()} • ${p.annualRateBasisPoints / 100.0}%") },
+                                trailingContent = { Text("৳ ${"%.2f".format(p.minimumBalancePoisha / 100.0)}") }
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(if (bengali) "সঞ্চয় হিসাব: ${accounts.size}" else "Savings accounts: ${accounts.size}")
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(accounts, key = { it.id }) { a ->
+                        val member = members.firstOrNull { it.id == a.memberId }
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column {
+                                ListItem(
+                                    headlineContent = { Text("${a.accountNumber} • ${member?.nameBn ?: a.memberId}") },
+                                    supportingContent = { Text("${products.firstOrNull { it.id == a.productId }?.nameBn.orEmpty()} • ${if (bengali) "স্থিতি" else "Balance"}: ৳ ${"%.2f".format(a.balancePoisha / 100.0)}") },
+                                    leadingContent = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) }
+                                )
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = { selectedAccount = a; amount = ""; dialog = "DEPOSIT" }) { Text(if (bengali) "জমা" else "Deposit") }
+                                    TextButton(onClick = { selectedAccount = a; amount = ""; dialog = "WITHDRAWAL" }) { Text(if (bengali) "উত্তোলন" else "Withdraw") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (dialog.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { dialog = ""; reset() },
+            title = {
+                Text(when (dialog) {
+                    "PRODUCT" -> if (bengali) "নতুন সঞ্চয় পণ্য" else "New savings product"
+                    "ACCOUNT" -> if (bengali) "নতুন সঞ্চয় হিসাব" else "Open savings account"
+                    "DEPOSIT" -> if (bengali) "জমা গ্রহণ" else "Record deposit"
+                    else -> if (bengali) "উত্তোলন" else "Record withdrawal"
+                })
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (dialog) {
+                        "PRODUCT" -> {
+                            OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text(if (bengali) "পণ্য কোড *" else "Product code *") }, singleLine = true)
+                            OutlinedTextField(value = nameBn, onValueChange = { nameBn = it }, label = { Text(if (bengali) "নাম (বাংলা) *" else "Name (Bangla) *") }, singleLine = true)
+                            OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(if (bengali) "নাম (ইংরেজি)" else "Name (English)") }, singleLine = true)
+                            OutlinedTextField(value = minBalance, onValueChange = { minBalance = it }, label = { Text(if (bengali) "ন্যূনতম স্থিতি (টাকা)" else "Minimum balance (BDT)") }, singleLine = true)
+                            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text(if (bengali) "বার্ষিক হার (%)" else "Annual rate (%)") }, singleLine = true)
+                        }
+                        "ACCOUNT" -> {
+                            Box {
+                                OutlinedButton(onClick = { menu = "MEMBER" }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(selectedMember?.let { "${it.memberNumber} • ${it.nameBn}" } ?: if (bengali) "সদস্য নির্বাচন *" else "Select member *")
+                                }
+                                DropdownMenu(expanded = menu == "MEMBER", onDismissRequest = { menu = "" }) {
+                                    members.forEach { m -> DropdownMenuItem(text = { Text("${m.memberNumber} • ${m.nameBn}") }, onClick = { selectedMember = m; menu = "" }) }
+                                }
+                            }
+                            Box {
+                                OutlinedButton(onClick = { menu = "PRODUCT" }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(selectedProduct?.nameBn ?: if (bengali) "পণ্য নির্বাচন *" else "Select product *")
+                                }
+                                DropdownMenu(expanded = menu == "PRODUCT", onDismissRequest = { menu = "" }) {
+                                    products.forEach { p -> DropdownMenuItem(text = { Text("${p.code} • ${p.nameBn}") }, onClick = { selectedProduct = p; menu = "" }) }
+                                }
+                            }
+                            OutlinedTextField(value = accountNo, onValueChange = { accountNo = it }, label = { Text(if (bengali) "হিসাব নম্বর *" else "Account number *") }, singleLine = true)
+                        }
+                        else -> {
+                            Text("${selectedAccount?.accountNumber.orEmpty()} • ${if (bengali) "বর্তমান স্থিতি" else "Current balance"} ৳ ${"%.2f".format((selectedAccount?.balancePoisha ?: 0L) / 100.0)}")
+                            OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text(if (bengali) "পরিমাণ (টাকা) *" else "Amount (BDT) *") }, singleLine = true)
+                            Text(if (bengali) "টাকা পয়সায় রূপান্তর করে পূর্ণসংখ্যা হিসেবে সংরক্ষণ করা হবে।" else "Amounts are stored as integer poisha.")
+                        }
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    scope.launch {
+                        try {
+                            when (dialog) {
+                                "PRODUCT" -> {
+                                    val minimum = (minBalance.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                                    val rateBps = (rate.toBigDecimal() * java.math.BigDecimal(100)).intValueExact()
+                                    require(code.isNotBlank() && nameBn.isNotBlank() && minimum >= 0 && rateBps >= 0)
+                                    val id = UUID.randomUUID().toString()
+                                    val product = SavingsProductEntity(id = id, organizationId = LOCAL_ORGANIZATION_ID, code = code.trim(), nameBn = nameBn.trim(), nameEn = nameEn.trim().ifBlank { null }, minimumBalancePoisha = minimum, annualRateBasisPoints = rateBps)
+                                    val payload = JSONObject().put("id", id).put("code", product.code).put("nameBn", product.nameBn).put("nameEn", product.nameEn).put("minimumBalancePoisha", minimum).put("annualRateBasisPoints", rateBps).toString()
+                                    db.savingsDao().createProduct(product, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "SAVINGS_PRODUCT", aggregateId = id, eventType = "SAVINGS_PRODUCT_CREATED", payloadJson = payload))
+                                }
+                                "ACCOUNT" -> {
+                                    val member = selectedMember ?: error("Select a member")
+                                    val product = selectedProduct ?: error("Select a product")
+                                    require(accountNo.isNotBlank())
+                                    val id = UUID.randomUUID().toString()
+                                    val account = SavingsAccountEntity(id = id, organizationId = LOCAL_ORGANIZATION_ID, branchId = LOCAL_BRANCH_ID, memberId = member.id, productId = product.id, accountNumber = accountNo.trim())
+                                    val payload = JSONObject().put("id", id).put("memberId", member.id).put("productId", product.id).put("accountNumber", account.accountNumber).toString()
+                                    db.savingsDao().openAccount(account, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "SAVINGS_ACCOUNT", aggregateId = id, eventType = "SAVINGS_ACCOUNT_OPENED", payloadJson = payload))
+                                }
+                                else -> {
+                                    val account = selectedAccount ?: error("Select account")
+                                    val poisha = (amount.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                                    require(poisha > 0)
+                                    val product = products.firstOrNull { it.id == account.productId } ?: error("Product not found")
+                                    val id = UUID.randomUUID().toString()
+                                    val tx = SavingsTransactionEntity(id = id, organizationId = LOCAL_ORGANIZATION_ID, branchId = account.branchId, accountId = account.id, memberId = account.memberId, transactionType = dialog, amountPoisha = poisha, balanceAfterPoisha = 0)
+                                    val payload = JSONObject().put("id", id).put("accountId", account.id).put("memberId", account.memberId).put("transactionType", dialog).put("amountPoisha", poisha).put("idempotencyKey", tx.idempotencyKey).toString()
+                                    db.savingsDao().postTransaction(tx, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "SAVINGS_ACCOUNT", aggregateId = account.id, eventType = "SAVINGS_${dialog}", payloadJson = payload), product.minimumBalancePoisha)
+                                }
+                            }
+                            dialog = ""; reset()
+                        } catch (e: Exception) {
+                            error = if (bengali) "সংরক্ষণ হয়নি: ${e.message ?: "তথ্য যাচাই করুন"}" else "Not saved: ${e.message ?: "Please check the details"}"
+                        }
+                    }
+                }) { Text(if (bengali) "সংরক্ষণ" else "Save") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = ""; reset() }) { Text(if (bengali) "বাতিল" else "Cancel") } }
         )
     }
 }
