@@ -185,7 +185,7 @@ public class SyncIngestService {
         } catch (ArithmeticException ex) {
             return recordDomainConflict(event, actorUserId, "SAVINGS_BALANCE_OVERFLOW", "Savings balance arithmetic overflow");
         }
-        if (nextBalance < minimumBalance) {
+        if ("WITHDRAWAL".equals(type) && nextBalance < minimumBalance) {
             return recordDomainConflict(event, actorUserId, "SAVINGS_MINIMUM_BALANCE", "Withdrawal would breach the product minimum balance");
         }
         int inserted = jdbc.update("""
