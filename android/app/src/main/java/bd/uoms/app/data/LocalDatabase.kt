@@ -481,6 +481,12 @@ data class LoanRepaymentAllocationEntity(
     val interestPoisha: Long
 )
 
+data class BranchCashMovementSummary(
+    val loanCollectionsPoisha: Long,
+    val savingsDepositsPoisha: Long,
+    val savingsWithdrawalsPoisha: Long
+)
+
 data class FieldOfficerCollectionSummary(
     val collectorOfficerId: String?,
     val officerName: String,
@@ -492,6 +498,48 @@ data class FieldOfficerCollectionSummary(
 
 @Dao
 interface LoanDao {
+    @Query("""
+        SELECT
+          COALESCE((SELECT SUM(amountPoisha) FROM loan_repayments
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS loanCollectionsPoisha,
+          COALESCE((SELECT SUM(amountPoisha) FROM savings_transactions
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND transactionType = 'DEPOSIT'
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS savingsDepositsPoisha,
+          COALESCE((SELECT SUM(amountPoisha) FROM savings_transactions
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND transactionType = 'WITHDRAWAL'
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS savingsWithdrawalsPoisha
+    """)
+    fun observeBranchCashMovements(
+        organizationId: String, branchId: String, startEpochMs: Long, endEpochMs: Long
+    ): Flow<BranchCashMovementSummary>
+
+    @Query("SELECT * FROM branch_cash_day_closings WHERE organizationId = :organizationId AND branchId = :branchId AND businessDate = :businessDate LIMIT 1")
+    fun observeCashDayClosing(organizationId: String, branchId: String, businessDate: String): Flow<BranchCashDayClosingEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertCashDayClosing(closing: BranchCashDayClosingEntity)
+
+    @Transaction
+    suspend fun closeBranchCashDay(closing: BranchCashDayClosingEntity) {
+        require(closing.businessDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")))
+        require(closing.openingCashPoisha >= 0 && closing.countedClosingPoisha >= 0)
+        require(closing.loanCollectionsPoisha >= 0 && closing.savingsDepositsPoisha >= 0 &&
+            closing.savingsWithdrawalsPoisha >= 0)
+        val expected = Math.subtractExact(
+            Math.addExact(closing.openingCashPoisha,
+                Math.addExact(closing.loanCollectionsPoisha, closing.savingsDepositsPoisha)),
+            closing.savingsWithdrawalsPoisha
+        )
+        require(expected == closing.expectedClosingPoisha)
+        require(Math.subtractExact(closing.countedClosingPoisha, expected) == closing.variancePoisha)
+        insertCashDayClosing(closing)
+    }
     @Query("SELECT * FROM loan_products WHERE organizationId = :organizationId ORDER BY code")
     fun observeProducts(organizationId: String): Flow<List<LoanProductEntity>>
 
