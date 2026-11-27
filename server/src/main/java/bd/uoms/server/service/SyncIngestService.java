@@ -82,6 +82,7 @@ public class SyncIngestService {
                         INSERT INTO sync_conflicts
                           (organization_id,event_id,branch_id,conflict_code,client_payload_hash)
                         VALUES (?,?,?,'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH',?)
+                        ON CONFLICT (organization_id,event_id,conflict_code) WHERE status='OPEN' DO NOTHING
                         """, event.organizationId(), event.eventId(), event.branchId(), hash);
                     results.add(new SyncBatchResponse.EventResult(event.eventId(), "CONFLICT", "Event ID reused with different content"));
                 }
