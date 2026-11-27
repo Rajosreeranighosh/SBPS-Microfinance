@@ -565,6 +565,25 @@ interface LoanDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCashDayClosing(closing: BranchCashDayClosingEntity)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertCashMovement(movement: BranchCashMovementEntity)
+
+    @Transaction
+    suspend fun postCashMovement(movement: BranchCashMovementEntity, event: OutboxEntity) {
+        require(movement.amountPoisha > 0) { "Amount must be positive" }
+        require(movement.movementType in setOf("EXPENSE", "BANK_DEPOSIT", "BANK_WITHDRAWAL")) {
+            "Unsupported cash movement type"
+        }
+        require(movement.description.isNotBlank()) { "Description is required" }
+        require(event.organizationId == movement.organizationId &&
+            event.aggregateType == "BRANCH_CASH_MOVEMENT" &&
+            event.aggregateId == movement.id && event.eventType == "CASH_MOVEMENT_POSTED") {
+            "Outbox event scope mismatch"
+        }
+        insertCashMovement(movement)
+        insertOutbox(event)
+    }
+
 
     @Transaction
     suspend fun closeBranchCashDay(closing: BranchCashDayClosingEntity, event: OutboxEntity) {
