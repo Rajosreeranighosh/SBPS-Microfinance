@@ -2296,6 +2296,7 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
     val outboxDao = remember { LocalDatabase.get(context).outboxDao() }
     val pendingCount by outboxDao.observePendingCount().collectAsState(initial = 0)
     val syncedCount by outboxDao.observeSyncedCount().collectAsState(initial = 0)
+    val uploadedCount by outboxDao.observeUploadedCount().collectAsState(initial = 0)
     val conflictCount by outboxDao.observeConflictCount().collectAsState(initial = 0)
     val rejectedCount by outboxDao.observeRejectedCount().collectAsState(initial = 0)
     val authRequiredCount by outboxDao.observeAuthRequiredCount().collectAsState(initial = 0)
@@ -2333,7 +2334,7 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (bengali) "সিঙ্ক অবস্থা" else "Synchronization status", style = MaterialTheme.typography.titleMedium)
-                    Text(if (bengali) "অপেক্ষমাণ: $pendingCount • সম্পন্ন: $syncedCount" else "Pending: $pendingCount • Synced: $syncedCount")
+                    Text(if (bengali) "অপেক্ষমাণ: $pendingCount • সার্ভারে জমা: $uploadedCount • প্রয়োগ সম্পন্ন: $syncedCount" else "Pending: $pendingCount • Uploaded: $uploadedCount • Applied: $syncedCount")
                     Text(if (bengali) "দ্বন্দ্ব: $conflictCount • প্রত্যাখ্যাত: $rejectedCount • অনুমোদন দরকার: $authRequiredCount" else "Conflicts: $conflictCount • Rejected: $rejectedCount • Re-authentication: $authRequiredCount")
                     if (conflictCount + rejectedCount + authRequiredCount > 0) {
                         Text(
