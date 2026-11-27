@@ -129,6 +129,77 @@ class LoanRepaymentTransactionTest {
     )
 
     @Test
+    fun loanDisbursementPostsCashOutflowAndLoanAtomically() = runBlocking {
+        val application = LoanApplicationEntity(
+            id = "app-disburse", organizationId = "org-1", branchId = "branch-1",
+            memberId = "member-1", productId = "product-1",
+            applicationNumber = "APP-DISB", requestedPrincipalPoisha = 1_000,
+            requestedTermMonths = 1, status = "APPROVED", approvedPrincipalPoisha = 1_000
+        )
+        dao.insertApplication(application)
+        val disbursedLoan = loan().copy(
+            id = "loan-disburse", applicationId = application.id,
+            loanNumber = "L-DISB", disbursedAtEpochMs = 500L
+        )
+        val schedule = listOf(installment(id = "installment-disb", loanId = disbursedLoan.id))
+        val event = OutboxEntity(
+            id = "loan-disbursement-event", organizationId = "org-1",
+            aggregateType = "LOAN", aggregateId = disbursedLoan.id,
+            eventType = "LOAN_DISBURSED", payloadJson = "{}"
+        )
+
+        dao.disburseLoan(application.id, disbursedLoan, schedule, event)
+
+        val movement = dao.cashMovementByIdempotencyKey(
+            "org-1", "loan-disbursement:${disbursedLoan.id}"
+        )
+        assertEquals("LOAN_DISBURSEMENT", movement!!.movementType)
+        assertEquals(disbursedLoan.principalPoisha, movement.amountPoisha)
+        assertEquals("L-DISB", movement.referenceNumber)
+        assertEquals("DISBURSED", dao.applicationById(application.id)!!.status)
+        assertEquals(disbursedLoan, dao.loanById(disbursedLoan.id))
+        assertEquals(listOf(schedule.single()), dao.observeInstallments(disbursedLoan.id).first())
+        assertEquals(1, database.outboxDao().pending().size)
+    }
+
+    @Test
+    fun disbursementOutboxFailureRollsBackLoanAndCashOutflow() = runBlocking {
+        val application = LoanApplicationEntity(
+            id = "app-disburse-rollback", organizationId = "org-1", branchId = "branch-1",
+            memberId = "member-1", productId = "product-1",
+            applicationNumber = "APP-DISB-ROLLBACK", requestedPrincipalPoisha = 1_000,
+            requestedTermMonths = 1, status = "APPROVED", approvedPrincipalPoisha = 1_000
+        )
+        dao.insertApplication(application)
+        val disbursedLoan = loan().copy(
+            id = "loan-disburse-rollback", applicationId = application.id,
+            loanNumber = "L-DISB-ROLLBACK", disbursedAtEpochMs = 600L
+        )
+        val event = OutboxEntity(
+            id = "loan-disbursement-rollback-event", organizationId = "org-1",
+            aggregateType = "LOAN", aggregateId = disbursedLoan.id,
+            eventType = "LOAN_DISBURSED", payloadJson = "{}"
+        )
+        database.outboxDao().enqueue(event)
+
+        assertThrows(Exception::class.java) {
+            runBlocking {
+                dao.disburseLoan(
+                    application.id, disbursedLoan,
+                    listOf(installment(id = "installment-disb-rollback", loanId = disbursedLoan.id)),
+                    event
+                )
+            }
+        }
+
+        assertEquals(null, dao.loanById(disbursedLoan.id))
+        assertEquals(null, dao.cashMovementByIdempotencyKey(
+            "org-1", "loan-disbursement:${disbursedLoan.id}"
+        ))
+        assertEquals("APPROVED", dao.applicationById(application.id)!!.status)
+    }
+
+    @Test
     fun receiptNumberMustBeUniqueWithinOrganization() {
         runBlocking {
             dao.insertRepayment(repayment(id = "receipt-one"))
