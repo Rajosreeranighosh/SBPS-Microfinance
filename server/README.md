@@ -2,21 +2,26 @@
 
 Java 17 / Spring Boot 3.4 API foundation. Build and run from this directory with Gradle 8.11.1.
 
-## Implemented in this milestone
+## Implemented APIs
 
-- Stateless Spring Security OAuth2 JWT resource-server validation.
-- `POST /api/v1/sync/events` accepts batches of up to 100 schema-v1 event envelopes.
-- Requires `SCOPE_sync:write` and token claims `organization_id`, `user_id`, `device_id`, and `branch_ids`.
-- Enforces organization, device and branch claims against every submitted event.
-- Stores events using (organization_id, event_id) idempotency and SHA-256 payload hashes.
-- Returns ACCEPTED, DUPLICATE, CONFLICT or REJECTED per event.
-- Writes acceptance audit records and records event-ID/payload mismatches as conflicts.
-- Flyway runs the initial PostgreSQL migration from `../database/migrations`.
+- `GET /api/v1/bootstrap`: returns the active organization, user, registered device and permitted branch roles. Password hashes and credential secrets are never returned.
+- `POST /api/v1/sync/events`: accepts batches of up to 100 schema-v1 event envelopes.
+- `GET /api/v1/sync/changes?branchId=<uuid>&afterSequence=<n>&limit=<n>`: branch-authorized, cursor-based event download; page size is capped at 200.
+- OAuth2 JWT resource-server validation is stateless.
+- Read endpoints require `SCOPE_sync:read`; event ingest requires `SCOPE_sync:write`.
+- Token claims: `organization_id`, `user_id`, `device_id`, and `branch_ids`.
+- Event storage uses (organization_id, event_id) idempotency and SHA-256 hashes over canonicalized envelope/payload JSON.
+- Reusing an event ID with different content is recorded as a conflict.
+- Branch transfers have server-side PENDING -> RECEIVED or PENDING -> CANCELLED lifecycle validation. Receipt is destination-branch-only; cancellation is source-branch-only; state transitions are serialized with row locking/conditional updates.
+- Audit records are written for event acceptance and transfer conflicts.
+- Flyway runs PostgreSQL migrations from `../database/migrations`.
 
 ## Configuration
 
-Set `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `JWT_ISSUER_URI` in the deployment environment. The JWT issuer must issue signed access tokens with the required claims and `sync:write` scope. Use TLS, managed signing keys and secret storage in deployment. Never use the sample placeholder issuer or default database password in production.
+Set `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `JWT_ISSUER_URI` in the deployment environment. The external identity provider must issue signed access tokens with the required claims and scopes. Use TLS, managed signing keys and secret storage in deployment. Never use the sample placeholder issuer or default database password in production.
 
-## Important boundary
+## Important financial boundary
 
-The endpoint currently durably accepts and records sync events; it does **not** yet apply financial domain events to the server ledger. ACCEPTED means safely received, not financially posted. Domain handlers, device enrollment/token issuance, bootstrap/download cursor APIs, role-aware command authorization and cross-device transfer processing are subsequent milestones. No live-funds use until those controls and integration/security tests are complete.
+Most accepted event types are durably stored but still await server-side domain application. The transfer handler applies the canonical transfer lifecycle, but a complete server double-entry ledger and handlers for repayments, savings, loan disbursement, cash movements, expenses and KYC are not yet implemented. `ACCEPTED` means stored; only `APPLIED` means the server handler completed. Do not use this development server for live customer funds.
+
+Device enrollment/token issuance, external identity-provider integration, automated multi-branch snapshot reconciliation, financial domain handlers, KYC document upload, deployment, backup/restore drills and independent security testing remain release gates.
