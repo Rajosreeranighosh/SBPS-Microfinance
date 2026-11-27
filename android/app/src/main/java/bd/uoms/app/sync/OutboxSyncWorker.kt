@@ -1,0 +1,111 @@
+package bd.uoms.app.sync
+
+import android.content.Context
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import bd.uoms.app.data.LocalDatabase
+import bd.uoms.app.data.OutboxEntity
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.Instant
+import java.util.UUID
+
+class OutboxSyncWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        val credentials = SyncCredentialsStore(applicationContext).load() ?: return Result.success()
+        val dao = LocalDatabase.get(applicationContext).outboxDao()
+        val pending = dao.pending(BATCH_LIMIT)
+        if (pending.isEmpty()) return Result.success()
+
+        return try {
+            val response = postBatch(credentials, pending)
+            val results = response.getJSONArray("results")
+            val byId = mutableMapOf<String, JSONObject>()
+            for (i in 0 until results.length()) {
+                val item = results.getJSONObject(i)
+                byId[item.getString("eventId")] = item
+            }
+            var retryable = false
+            val now = System.currentTimeMillis()
+            pending.forEach { event ->
+                val result = byId[event.id]
+                if (result == null) {
+                    dao.recordFailure(event.id, "Server omitted event acknowledgement")
+                    retryable = true
+                } else {
+                    when (result.optString("status")) {
+                        "ACCEPTED", "DUPLICATE" -> dao.markSynced(event.id, now)
+                        "CONFLICT" -> dao.markConflict(event.id, result.optString("message", "Server conflict"))
+                        "REJECTED" -> dao.markRejected(event.id, result.optString("message", "Server rejected event"))
+                        else -> {
+                            dao.recordFailure(event.id, result.optString("message", "Unknown acknowledgement"))
+                            retryable = true
+                        }
+                    }
+                }
+            }
+            if (retryable) Result.retry() else Result.success()
+        } catch (exception: IOException) {
+            pending.forEach { dao.recordFailure(it.id, "Network unavailable; retry scheduled") }
+            Result.retry()
+        } catch (exception: Exception) {
+            pending.forEach { dao.recordFailure(it.id, "Sync attempt failed: ${exception.javaClass.simpleName}") }
+            Result.retry()
+        }
+    }
+
+    private fun postBatch(credentials: SyncCredentials, events: List<OutboxEntity>): JSONObject {
+        val url = URL("${credentials.baseUrl}/api/v1/sync/events")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer ${credentials.accessToken}")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val body = JSONObject().put("events", JSONArray().apply {
+                events.forEach { event -> put(toEnvelope(credentials, event)) }
+            }).toString()
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 401 || code == 403) throw IOException("Sync authentication/authorization failed (HTTP $code)")
+            if (code == 408 || code == 429 || code >= 500) throw IOException("Temporary sync server response (HTTP $code)")
+            if (code !in 200..299) throw IllegalStateException("Sync server rejected batch (HTTP $code)")
+            return JSONObject(responseText)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun toEnvelope(credentials: SyncCredentials, event: OutboxEntity): JSONObject {
+        val aggregateId = runCatching { UUID.fromString(event.aggregateId).toString() }
+            .getOrElse { throw IllegalStateException("Event ${event.id} has a non-UUID aggregate ID") }
+        val payload = JSONObject(event.payloadJson)
+        return JSONObject()
+            .put("eventId", UUID.fromString(event.id).toString())
+            .put("deviceId", credentials.deviceId)
+            .put("organizationId", credentials.organizationId)
+            .put("branchId", credentials.branchId)
+            .put("aggregateType", event.aggregateType)
+            .put("aggregateId", aggregateId)
+            .put("eventType", event.eventType)
+            .put("schemaVersion", event.schemaVersion)
+            .put("occurredAt", Instant.ofEpochMilli(event.createdAtEpochMs).toString())
+            .put("payload", payload)
+    }
+
+    companion object {
+        private const val BATCH_LIMIT = 50
+    }
+}
