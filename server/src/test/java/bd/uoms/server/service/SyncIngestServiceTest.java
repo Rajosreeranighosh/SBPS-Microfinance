@@ -44,6 +44,50 @@ class SyncIngestServiceTest {
     }
 
     @Test
+    void appliesLoanRepaymentWithInstallmentAllocationAndThreeLineJournal() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        UUID loanId = UUID.randomUUID();
+        UUID repaymentId = UUID.randomUUID();
+        UUID installmentId = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+            .thenReturn(true, true, true);
+        when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
+            .thenReturn(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(
+            java.util.Map.of("member_id", member, "branch_id", branch, "outstanding_paisa", 11000L,
+                "principal_outstanding_paisa", 10000L, "interest_outstanding_paisa", 1000L, "status", "DISBURSED"),
+            java.util.Map.of("installment_number", 1, "due_at", java.sql.Timestamp.from(Instant.parse("2026-02-01T00:00:00Z")),
+                "due_amount_paisa", 5500L, "principal_due_paisa", 5000L, "interest_due_paisa", 500L,
+                "principal_paid_paisa", 0L, "interest_paid_paisa", 0L, "status", "DUE"));
+        var allocations = new ObjectMapper().createArrayNode();
+        allocations.addObject().put("installmentId", installmentId.toString())
+            .put("installmentNumber", 1).put("principalPoisha", 5000L).put("interestPoisha", 500L);
+        var payload = new ObjectMapper().createObjectNode()
+            .put("repaymentId", repaymentId.toString())
+            .put("loanId", loanId.toString())
+            .put("receiptNumber", "RCPT-001")
+            .put("amountPoisha", 5500L)
+            .put("idempotencyKey", "REPAY-001")
+            .put("allowAdvancePayment", false)
+            .set("allocations", allocations);
+        SyncEventRequest event = new SyncEventRequest(
+            UUID.randomUUID(), device, org, branch, "LOAN_REPAYMENT", repaymentId,
+            "REPAYMENT_POSTED", 1, Instant.parse("2026-02-02T10:00:00Z"), payload
+        );
+
+        SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
+            new SyncBatchRequest(List.of(event)));
+
+        assertEquals("APPLIED", response.results().get(0).status());
+        verify(jdbc, times(13)).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void appliesLoanDisbursementOnlyWithBalancedInstallmentSchedule() throws Exception {
         UUID org = UUID.randomUUID();
         UUID user = UUID.randomUUID();
