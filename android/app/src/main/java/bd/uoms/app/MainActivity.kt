@@ -640,6 +640,7 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
     val products by db.savingsDao().observeProducts(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
     val accounts by db.savingsDao().observeAccounts(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
     val members by db.memberDao().observeMembers(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    val fieldOfficers by db.fieldOfficerDao().observeOfficers(LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID).collectAsState(initial = emptyList())
     var tab by remember { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
@@ -964,7 +965,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                     }
                 }
             } else {
-                LoanCollectionsPanel(bengali = bengali, dao = dao, members = members)
+                LoanCollectionsPanel(bengali = bengali, dao = dao, members = members, fieldOfficers = fieldOfficers)
             }
         }
     }
@@ -1153,12 +1154,15 @@ private fun SummaryValue(label: String, value: String) {
 private fun LoanCollectionsPanel(
     bengali: Boolean,
     dao: LoanDao,
-    members: List<MemberEntity>
+    members: List<MemberEntity>,
+    fieldOfficers: List<FieldOfficerEntity>
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val loans by dao.observeLoans(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
     var selectedLoanId by remember { mutableStateOf<String?>(null) }
+    var selectedCollectorId by remember { mutableStateOf<String?>(null) }
+    var collectorMenu by remember { mutableStateOf(false) }
     val selectedLoan = loans.firstOrNull { it.id == selectedLoanId }
         ?: loans.firstOrNull { it.status == "DISBURSED" }
     val installmentsFlow = remember(selectedLoan?.id) {
@@ -1270,6 +1274,21 @@ private fun LoanCollectionsPanel(
                     }
                 )
             }
+            Box {
+                OutlinedButton(onClick = { collectorMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    val officer = fieldOfficers.firstOrNull { it.id == selectedCollectorId }
+                    Text(officer?.let { it.employeeCode + " • " + it.nameBn }
+                        ?: if (bengali) "আদায়কারী মাঠকর্মী নির্বাচন করুন *" else "Select collecting field officer *")
+                }
+                DropdownMenu(expanded = collectorMenu, onDismissRequest = { collectorMenu = false }) {
+                    fieldOfficers.filter { it.status == "ACTIVE" }.forEach { officer ->
+                        DropdownMenuItem(
+                            text = { Text(officer.employeeCode + " • " + officer.nameBn) },
+                            onClick = { selectedCollectorId = officer.id; collectorMenu = false; showPreview = false }
+                        )
+                    }
+                }
+            }
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { amountText = it; showPreview = false; previewAtEpochMs = null; pendingRepaymentId = null; pendingIdempotencyKey = null; pendingReceiptNumber = null; error = null },
@@ -1332,7 +1351,7 @@ private fun LoanCollectionsPanel(
                     if (plan == null) error = if (bengali) "প্রিভিউ তৈরি হয়নি; পরিমাণ, কিস্তি ও নীতি যাচাই করুন।" else "Preview unavailable; check amount, installments and policy."
                     else error = null
                 },
-                enabled = plan != null && policyConfirmed && (!allowAdvance || advanceConfirmed),
+                enabled = plan != null && selectedCollectorId != null && policyConfirmed && (!allowAdvance || advanceConfirmed),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (bengali) "আদায়ের প্রিভিউ" else "Preview collection") }
 
@@ -1348,7 +1367,7 @@ private fun LoanCollectionsPanel(
                     )
                 }
                 val canPost = plan.allocations.isNotEmpty() && plan.unappliedPoisha == 0L &&
-                    policyConfirmed && (!allowAdvance || advanceConfirmed)
+                    selectedCollectorId != null && policyConfirmed && (!allowAdvance || advanceConfirmed)
                 Button(
                     onClick = {
                         if (!isPostingCollection) scope.launch {
@@ -1375,6 +1394,7 @@ private fun LoanCollectionsPanel(
                                     receiptNumber = receiptNumber,
                                     organizationId = loan.organizationId,
                                     branchId = loan.branchId,
+                                    collectorOfficerId = selectedCollectorId,
                                     loanId = loan.id,
                                     memberId = loan.memberId,
                                     amountPoisha = collectionAmount,
@@ -1398,7 +1418,8 @@ private fun LoanCollectionsPanel(
                                     .put("receiptNumber", receiptNumber)
                                     .put("loanId", loan.id).put("amountPoisha", collectionAmount)
                                     .put("idempotencyKey", idempotencyKey)
-                                    .put("allowAdvancePayment", allowAdvance).toString()
+                                    .put("allowAdvancePayment", allowAdvance)
+                                    .put("collectorOfficerId", selectedCollectorId).toString()
                                 val event = OutboxEntity(
                                     organizationId = loan.organizationId,
                                     aggregateType = "LOAN_REPAYMENT",
