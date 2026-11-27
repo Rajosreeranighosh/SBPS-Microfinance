@@ -97,6 +97,9 @@ CREATE TABLE sync_conflicts (
   FOREIGN KEY (organization_id, branch_id) REFERENCES branches(organization_id, id)
 );
 
+CREATE UNIQUE INDEX sync_conflicts_one_open_idx
+  ON sync_conflicts(organization_id, event_id, conflict_code) WHERE status = 'OPEN';
+
 CREATE TABLE server_audit_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID NOT NULL REFERENCES organizations(id),
