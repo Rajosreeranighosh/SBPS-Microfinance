@@ -129,6 +129,18 @@ class LoanRepaymentTransactionTest {
     )
 
     @Test
+    fun receiptNumberMustBeUniqueWithinOrganization() = runBlocking {
+        dao.insertRepayment(repayment(id = "receipt-one"))
+        assertThrows(Exception::class.java) {
+            runBlocking {
+                dao.insertRepayment(
+                    repayment(id = "receipt-two").copy(receiptNumber = "UOMS-RCPT-receipt-one")
+                )
+            }
+        }
+    }
+
+    @Test
     fun successfulFullRepaymentClosesLoanAndPersistsLedgerRows() = runBlocking {
         dao.postAllocatedRepayment(
             repayment(), listOf(allocation()), allowAdvancePayment = false, event()
