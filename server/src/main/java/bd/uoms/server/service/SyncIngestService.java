@@ -103,9 +103,122 @@ public class SyncIngestService {
                 VALUES (?,?,?,?,'SYNC_EVENT_ACCEPTED','SYNC_EVENT',?,?,?::jsonb)
                 """, event.organizationId(), event.branchId(), claimUser, event.deviceId(),
                 event.eventId(), event.eventId(), writeJson(Map.of("eventType", event.eventType())));
-            results.add(new SyncBatchResponse.EventResult(event.eventId(), "ACCEPTED", "Stored; domain application is pending"));
+            SyncBatchResponse.EventResult transferResult = applyBranchTransfer(event, claimUser);
+            if (transferResult != null) {
+                results.add(transferResult);
+            } else {
+                results.add(new SyncBatchResponse.EventResult(event.eventId(), "ACCEPTED", "Stored; domain application is pending"));
+            }
         }
         return new SyncBatchResponse(results);
+    }
+
+    private SyncBatchResponse.EventResult applyBranchTransfer(SyncEventRequest event, UUID actorUserId) {
+        String type = event.eventType();
+        if (!Set.of("CASH_TRANSFER_INITIATED", "CASH_TRANSFER_RECEIVED", "CASH_TRANSFER_CANCELLED").contains(type)) {
+            return null;
+        }
+        var payload = event.payload();
+        UUID transferId;
+        UUID sourceBranch;
+        UUID destinationBranch;
+        long amount;
+        try {
+            transferId = UUID.fromString(payload.path("transferId").asText(event.aggregateId().toString()));
+            sourceBranch = UUID.fromString(payload.path("sourceBranchId").asText());
+            destinationBranch = UUID.fromString(payload.path("destinationBranchId").asText());
+            amount = payload.path("amountPoisha").asLong(-1);
+            if (amount <= 0 || sourceBranch.equals(destinationBranch)) throw new IllegalArgumentException();
+        } catch (Exception ex) {
+            return recordTransferConflict(event, actorUserId, "INVALID_TRANSFER_PAYLOAD", "Transfer payload is missing valid branch IDs or positive amount");
+        }
+        if (!transferId.equals(event.aggregateId())) {
+            return recordTransferConflict(event, actorUserId, "TRANSFER_ID_MISMATCH", "Transfer ID does not match event aggregate ID");
+        }
+        if ("CASH_TRANSFER_INITIATED".equals(type)) {
+            if (!event.branchId().equals(sourceBranch)) {
+                return recordTransferConflict(event, actorUserId, "INVALID_TRANSFER_SOURCE", "Initiation must be recorded by the source branch");
+            }
+            Boolean branchesExist = jdbc.queryForObject("""
+                SELECT EXISTS (
+                  SELECT 1 FROM branches s JOIN branches d ON d.organization_id=s.organization_id
+                  WHERE s.organization_id=? AND s.id=? AND d.id=?
+                    AND s.status='ACTIVE' AND d.status='ACTIVE'
+                )
+                """, Boolean.class, event.organizationId(), sourceBranch, destinationBranch);
+            if (!Boolean.TRUE.equals(branchesExist)) {
+                return recordTransferConflict(event, actorUserId, "TRANSFER_BRANCH_INVALID", "Source or destination branch is inactive or outside the organization");
+            }
+            int inserted = jdbc.update("""
+                INSERT INTO branch_transfer_sync
+                  (organization_id,transfer_id,source_branch_id,destination_branch_id,amount_paisa,
+                   description,status,created_event_id,created_at)
+                VALUES (?,?,?,?,?,?,'PENDING',?,?)
+                ON CONFLICT (organization_id,transfer_id) DO NOTHING
+                """, event.organizationId(), transferId, sourceBranch, destinationBranch, amount,
+                payload.path("description").asText(""), event.eventId(), Timestamp.from(event.occurredAt()));
+            if (inserted != 1) {
+                return recordTransferConflict(event, actorUserId, "TRANSFER_ALREADY_EXISTS", "Transfer ID already exists on the server");
+            }
+            jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+                event.organizationId(), event.eventId());
+            return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer initiated");
+        }
+        if ("CASH_TRANSFER_RECEIVED".equals(type)) {
+            if (!event.branchId().equals(destinationBranch)) {
+                return recordTransferConflict(event, actorUserId, "INVALID_TRANSFER_DESTINATION", "Receipt must be confirmed by the destination branch");
+            }
+            int updated = jdbc.update("""
+                UPDATE branch_transfer_sync
+                SET status='RECEIVED', received_event_id=?, received_at=?
+                WHERE organization_id=? AND transfer_id=? AND source_branch_id=? AND destination_branch_id=?
+                  AND amount_paisa=? AND status='PENDING'
+                """, event.eventId(), Timestamp.from(event.occurredAt()), event.organizationId(),
+                transferId, sourceBranch, destinationBranch, amount);
+            if (updated != 1) {
+                return recordTransferConflict(event, actorUserId, "TRANSFER_NOT_RECEIVABLE", "Transfer is missing, mismatched or no longer pending");
+            }
+            jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+                event.organizationId(), event.eventId());
+            return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer receipt confirmed");
+        }
+        if (!event.branchId().equals(sourceBranch)) {
+            return recordTransferConflict(event, actorUserId, "INVALID_TRANSFER_CANCELLATION_BRANCH", "Only the source branch may cancel a pending transfer");
+        }
+        int updated = jdbc.update("""
+            UPDATE branch_transfer_sync
+            SET status='CANCELLED', cancelled_event_id=?, cancelled_at=?
+            WHERE organization_id=? AND transfer_id=? AND source_branch_id=? AND destination_branch_id=?
+              AND amount_paisa=? AND status='PENDING'
+            """, event.eventId(), Timestamp.from(event.occurredAt()), event.organizationId(),
+            transferId, sourceBranch, destinationBranch, amount);
+        if (updated != 1) {
+            return recordTransferConflict(event, actorUserId, "TRANSFER_NOT_CANCELLABLE", "Only an existing pending transfer can be cancelled");
+        }
+        jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+            event.organizationId(), event.eventId());
+        return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer cancelled");
+    }
+
+    private SyncBatchResponse.EventResult recordTransferConflict(
+        SyncEventRequest event, UUID actorUserId, String code, String message
+    ) {
+        jdbc.update("UPDATE sync_events SET processing_status='CONFLICT' WHERE organization_id=? AND event_id=?",
+            event.organizationId(), event.eventId());
+        jdbc.update("""
+            INSERT INTO sync_conflicts
+              (organization_id,event_id,branch_id,conflict_code,client_payload_hash)
+            SELECT organization_id,event_id,branch_id,?,payload_sha256
+            FROM sync_events WHERE organization_id=? AND event_id=?
+            ON CONFLICT (organization_id,event_id,conflict_code) WHERE status='OPEN' DO NOTHING
+            """, code, event.organizationId(), event.eventId());
+        jdbc.update("""
+            INSERT INTO server_audit_logs
+              (organization_id,branch_id,actor_user_id,device_id,action,resource_type,resource_id,correlation_id,details)
+            VALUES (?,?,?,?,'BRANCH_TRANSFER_CONFLICT','BRANCH_TRANSFER',?,?,?::jsonb)
+            """, event.organizationId(), event.branchId(), actorUserId, event.deviceId(),
+            event.aggregateId(), event.eventId(), writeJson(Map.of("code", code, "message", message)));
+        return new SyncBatchResponse.EventResult(event.eventId(), "CONFLICT", message);
     }
 
     public bd.uoms.server.api.SyncChangeResponse changes(Jwt jwt, UUID branchId, long afterSequence, int requestedLimit) {
