@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import bd.uoms.app.data.LocalDatabase
+import bd.uoms.app.data.BranchCashTransferEntity
 import bd.uoms.app.data.OutboxEntity
 import bd.uoms.app.data.SyncInboxEntity
 import org.json.JSONArray
@@ -28,6 +29,7 @@ class OutboxSyncWorker(
         if (pending.isEmpty()) {
             return try {
                 pullChanges(credentials)
+                pullBranchTransfers(credentials)
                 Result.success()
             } catch (_: Exception) {
                 Result.retry()
@@ -75,6 +77,7 @@ class OutboxSyncWorker(
             if (retryable) Result.retry() else {
                 try {
                     pullChanges(credentials)
+                    pullBranchTransfers(credentials)
                     Result.success()
                 } catch (_: Exception) {
                     Result.retry()
@@ -122,6 +125,51 @@ class OutboxSyncWorker(
             inboxDao.storePage(credentials.branchId, inboxEvents, nextCursor)
             cursor = nextCursor
             if (!page.optBoolean("hasMore", false)) return
+        }
+    }
+
+    private suspend fun pullBranchTransfers(credentials: SyncCredentials) {
+        val response = getBranchTransfers(credentials)
+        val items = response.getJSONArray("transfers")
+        val transfers = (0 until items.length()).map { index ->
+            val item = items.getJSONObject(index)
+            BranchCashTransferEntity(
+                id = item.getString("transferId"),
+                organizationId = credentials.organizationId,
+                sourceBranchId = item.getString("sourceBranchId"),
+                destinationBranchId = item.getString("destinationBranchId"),
+                amountPoisha = item.getLong("amountPoisha"),
+                description = item.optString("description", ""),
+                status = item.getString("status"),
+                createdAtEpochMs = Instant.parse(item.getString("createdAt")).toEpochMilli(),
+                receivedAtEpochMs = item.optString("receivedAt").takeIf { it.isNotBlank() && it != "null" }
+                    ?.let { Instant.parse(it).toEpochMilli() }
+            )
+        }
+        if (transfers.isNotEmpty()) {
+            LocalDatabase.get(applicationContext).loanDao().upsertServerBranchTransfers(transfers)
+        }
+    }
+
+    private fun getBranchTransfers(credentials: SyncCredentials): JSONObject {
+        val url = URL("${credentials.baseUrl}/api/v1/sync/transfers?branchId=${credentials.branchId}")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            setRequestProperty("Authorization", "Bearer ${credentials.accessToken}")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 401 || code == 403) throw SyncAuthenticationException("Transfer download authorization required (HTTP $code)")
+            if (code == 408 || code == 429 || code >= 500) throw IOException("Temporary transfer download response (HTTP $code)")
+            if (code !in 200..299) throw SyncPermanentException("Transfer download rejected (HTTP $code)")
+            return JSONObject(responseText)
+        } finally {
+            connection.disconnect()
         }
     }
 
