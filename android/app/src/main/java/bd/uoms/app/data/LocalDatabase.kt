@@ -994,12 +994,115 @@ interface LoanDao {
 
 }
 
+
+@Entity(tableName = "ledger_account_heads", indices = [Index(value = ["organizationId", "code"], unique = true)])
+data class LedgerAccountHeadEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String, val code: String, val nameBn: String, val nameEn: String,
+    val accountClass: String, val normalSide: String, val parentAccountId: String? = null,
+    val isCashOrBank: Boolean = false, val isActive: Boolean = true,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "ledger_journal_entries", indices = [
+    Index(value = ["organizationId", "idempotencyKey"], unique = true),
+    Index(value = ["organizationId", "branchId", "occurredAtEpochMs"])
+])
+data class LedgerJournalEntryEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String, val branchId: String, val occurredAtEpochMs: Long,
+    val reference: String, val narration: String, val idempotencyKey: String,
+    val sourceType: String, val sourceId: String, val status: String = "POSTED",
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "ledger_journal_lines", indices = [
+    Index(value = ["organizationId", "branchId", "accountHeadId", "occurredAtEpochMs"]),
+    Index(value = ["journalEntryId"])
+])
+data class LedgerJournalLineEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String, val branchId: String, val journalEntryId: String,
+    val accountHeadId: String, val occurredAtEpochMs: Long,
+    val debitPoisha: Long, val creditPoisha: Long
+)
+
+@Dao
+interface GeneralLedgerDao {
+    @Query("SELECT * FROM ledger_account_heads WHERE organizationId = :org AND isActive = 1 ORDER BY code")
+    fun observeAccountHeads(org: String): Flow<List<LedgerAccountHeadEntity>>
+
+    @Query("SELECT * FROM ledger_journal_entries WHERE organizationId = :org AND branchId = :branch AND status = 'POSTED' AND occurredAtEpochMs >= :start AND occurredAtEpochMs < :end ORDER BY occurredAtEpochMs, id")
+    fun observeJournalEntries(org: String, branch: String, start: Long, end: Long): Flow<List<LedgerJournalEntryEntity>>
+
+    @Query("SELECT * FROM ledger_journal_lines WHERE organizationId = :org AND branchId = :branch AND accountHeadId = :account AND occurredAtEpochMs >= :start AND occurredAtEpochMs < :end ORDER BY occurredAtEpochMs, journalEntryId")
+    fun observeAccountLedgerLines(org: String, branch: String, account: String, start: Long, end: Long): Flow<List<LedgerJournalLineEntity>>
+
+    @Query("SELECT * FROM ledger_journal_entries WHERE organizationId = :org AND idempotencyKey = :key LIMIT 1")
+    suspend fun findByIdempotency(org: String, key: String): LedgerJournalEntryEntity?
+
+    @Query("SELECT * FROM ledger_journal_lines WHERE journalEntryId = :id ORDER BY id")
+    suspend fun linesForEntry(id: String): List<LedgerJournalLineEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM ledger_account_heads WHERE organizationId = :org AND id = :id AND isActive = 1)")
+    suspend fun accountExists(org: String, id: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertHead(head: LedgerAccountHeadEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertEntry(entry: LedgerJournalEntryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLines(lines: List<LedgerJournalLineEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutbox(event: OutboxEntity)
+
+    @Transaction
+    suspend fun createAccountHead(head: LedgerAccountHeadEntity, event: OutboxEntity) {
+        require(head.organizationId.isNotBlank() && head.code.isNotBlank() && head.nameBn.isNotBlank() && head.nameEn.isNotBlank())
+        require(head.accountClass in setOf("ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE"))
+        require(head.normalSide in setOf("DEBIT", "CREDIT"))
+        require(event.organizationId == head.organizationId && event.aggregateType == "ACCOUNT_HEAD" && event.aggregateId == head.id)
+        insertHead(head)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun postJournal(entry: LedgerJournalEntryEntity, lines: List<LedgerJournalLineEntity>, event: OutboxEntity) {
+        require(entry.status == "POSTED" && entry.organizationId.isNotBlank() && entry.branchId.isNotBlank())
+        require(entry.reference.isNotBlank() && entry.narration.isNotBlank() && entry.idempotencyKey.isNotBlank())
+        require(lines.size >= 2)
+        require(lines.all { it.organizationId == entry.organizationId && it.branchId == entry.branchId &&
+            it.journalEntryId == entry.id && it.occurredAtEpochMs == entry.occurredAtEpochMs &&
+            it.debitPoisha >= 0 && it.creditPoisha >= 0 &&
+            ((it.debitPoisha == 0L) xor (it.creditPoisha == 0L)) && accountExists(entry.organizationId, it.accountHeadId) })
+        val debit = lines.fold(0L) { sum, line -> Math.addExact(sum, line.debitPoisha) }
+        val credit = lines.fold(0L) { sum, line -> Math.addExact(sum, line.creditPoisha) }
+        require(debit > 0 && debit == credit) { "Journal must balance" }
+        require(event.organizationId == entry.organizationId && event.aggregateType == "JOURNAL_ENTRY" &&
+            event.aggregateId == entry.id && event.eventType == "JOURNAL_POSTED")
+        val old = findByIdempotency(entry.organizationId, entry.idempotencyKey)
+        if (old != null) {
+            require(old.copy(id = entry.id, createdAtEpochMs = entry.createdAtEpochMs) == entry)
+            val oldLines = linesForEntry(old.id)
+            require(oldLines.map { Triple(it.accountHeadId, it.debitPoisha, it.creditPoisha) } ==
+                lines.map { Triple(it.accountHeadId, it.debitPoisha, it.creditPoisha) })
+            return
+        }
+        insertEntry(entry)
+        insertLines(lines)
+        insertOutbox(event)
+    }
+}
+
 @Database(
     entities = [
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
-        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, OutboxEntity::class
+        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, LedgerAccountHeadEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1168,6 +1271,20 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS ledger_account_heads (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, code TEXT NOT NULL, nameBn TEXT NOT NULL, nameEn TEXT NOT NULL, accountClass TEXT NOT NULL, normalSide TEXT NOT NULL, parentAccountId TEXT, isCashOrBank INTEGER NOT NULL, isActive INTEGER NOT NULL, createdAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_ledger_account_heads_organizationId_code ON ledger_account_heads(organizationId, code)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS ledger_journal_entries (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, occurredAtEpochMs INTEGER NOT NULL, reference TEXT NOT NULL, narration TEXT NOT NULL, idempotencyKey TEXT NOT NULL, sourceType TEXT NOT NULL, sourceId TEXT NOT NULL, status TEXT NOT NULL, createdAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_ledger_journal_entries_organizationId_idempotencyKey ON ledger_journal_entries(organizationId, idempotencyKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ledger_journal_entries_organizationId_branchId_occurredAtEpochMs ON ledger_journal_entries(organizationId, branchId, occurredAtEpochMs)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS ledger_journal_lines (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, journalEntryId TEXT NOT NULL, accountHeadId TEXT NOT NULL, occurredAtEpochMs INTEGER NOT NULL, debitPoisha INTEGER NOT NULL, creditPoisha INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ledger_journal_lines_organizationId_branchId_accountHeadId_occurredAtEpochMs ON ledger_journal_lines(organizationId, branchId, accountHeadId, occurredAtEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ledger_journal_lines_journalEntryId ON ledger_journal_lines(journalEntryId)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -1176,7 +1293,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13).build().also { INSTANCE = it }
             }
     }
 }
