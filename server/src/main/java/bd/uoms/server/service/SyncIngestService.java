@@ -247,6 +247,48 @@ public class SyncIngestService {
         return new SyncBatchResponse.EventResult(event.eventId(), "CONFLICT", message);
     }
 
+    public bd.uoms.server.api.BranchTransferSnapshotResponse branchTransfers(Jwt jwt, UUID branchId) {
+        UUID org = claimUuid(jwt, "organization_id");
+        UUID user = claimUuid(jwt, "user_id");
+        UUID device = claimUuid(jwt, "device_id");
+        List<String> branches = jwt.getClaimAsStringList("branch_ids") == null
+            ? List.of() : jwt.getClaimAsStringList("branch_ids");
+        if (!branches.contains(branchId.toString())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Branch is outside token scope");
+        }
+        Boolean authorized = jdbc.queryForObject("""
+            SELECT EXISTS (
+              SELECT 1 FROM registered_devices d
+              JOIN app_users u ON u.id=d.user_id AND u.organization_id=d.organization_id
+              JOIN user_branch_roles r ON r.organization_id=d.organization_id AND r.user_id=d.user_id
+              WHERE d.id=? AND d.organization_id=? AND d.user_id=? AND d.status='ACTIVE'
+                AND u.status='ACTIVE' AND r.branch_id=?
+            )
+            """, Boolean.class, device, org, user, branchId);
+        if (!Boolean.TRUE.equals(authorized)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Device or user is not authorized for this branch");
+        }
+        List<bd.uoms.server.api.BranchTransferSnapshotResponse.Transfer> transfers = jdbc.query("""
+            SELECT transfer_id,source_branch_id,destination_branch_id,amount_paisa,description,status,
+                   created_at,received_at,cancelled_at
+            FROM branch_transfer_sync
+            WHERE organization_id=? AND (source_branch_id=? OR destination_branch_id=?)
+            ORDER BY created_at DESC
+            LIMIT 500
+            """, (rs, row) -> new bd.uoms.server.api.BranchTransferSnapshotResponse.Transfer(
+                rs.getObject("transfer_id", UUID.class),
+                rs.getObject("source_branch_id", UUID.class),
+                rs.getObject("destination_branch_id", UUID.class),
+                rs.getLong("amount_paisa"),
+                rs.getString("description"),
+                rs.getString("status"),
+                rs.getTimestamp("created_at").toInstant(),
+                rs.getTimestamp("received_at") == null ? null : rs.getTimestamp("received_at").toInstant(),
+                rs.getTimestamp("cancelled_at") == null ? null : rs.getTimestamp("cancelled_at").toInstant()
+            ), org, branchId, branchId);
+        return new bd.uoms.server.api.BranchTransferSnapshotResponse(transfers);
+    }
+
     public bd.uoms.server.api.BootstrapResponse bootstrap(Jwt jwt) {
         UUID orgId = claimUuid(jwt, "organization_id");
         UUID userId = claimUuid(jwt, "user_id");
