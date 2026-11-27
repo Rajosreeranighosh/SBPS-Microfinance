@@ -7,7 +7,7 @@ The Android Room database currently models:
 - Loan products with bilingual names, annual nominal rate in basis points, term, repayment frequency, and flat/reducing method selection.
 - Applications with requested and approved principal, branch/member/product scope, review status, and timestamps.
 - Disbursed loans with principal, outstanding principal, installment amount, term, and lifecycle status.
-- Installments with due date, due amount, paid amount, and status.
+- Installments with due date, aggregate due/paid amounts, and separate principal/interest due/paid components for schedules created under schema v5. Legacy v4 rows retain NULL component fields because their historical principal/interest split cannot be inferred safely.
 - Repayments with an idempotency key and resulting outstanding principal.
 - Outbox events written in the same Room transaction as the local business operation.
 
@@ -25,6 +25,8 @@ This is a development foundation, not a production microfinance ledger.
 - The legacy `installmentAmountPoisha` field currently stores the first installment's amount as a compatibility value; it must not be interpreted as a fixed amount for variable schedules and should be redesigned in a future migration.
 - The Room disbursement DAO now checks approved principal equality, organization/branch scope, sequential installment numbers, and strictly increasing due dates before saving a loan schedule.
 - Disbursement journal posting is still not implemented.
+- Schema v5 adds nullable principal/interest component fields to installment rows. Newly generated schedules populate all four component balances; migrated legacy rows remain unclassified until reconciled from authoritative records.
+- Repayment allocation is not yet implemented; do not infer or backfill historical component splits from aggregate paid amounts.
 - Installment allocation, partial-payment allocation, overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
 - A repayment currently changes the loan outstanding principal, but it is not yet allocated across installment principal, interest, fees, or penalties.
 - No double-entry accounting journal is posted for disbursement or collection.
