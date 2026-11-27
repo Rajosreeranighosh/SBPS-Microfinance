@@ -53,7 +53,8 @@ class OutboxSyncWorker(
                     retryable = true
                 } else {
                     when (result.optString("status")) {
-                        "ACCEPTED", "DUPLICATE" -> dao.markSynced(event.id, now)
+                        "ACCEPTED", "DUPLICATE" -> dao.markUploaded(event.id)
+                        "APPLIED" -> dao.markSynced(event.id, now)
                         "CONFLICT" -> dao.markConflict(event.id, result.optString("message", "Server conflict"))
                         "REJECTED" -> dao.markRejected(event.id, result.optString("message", "Server rejected event"))
                         else -> {
