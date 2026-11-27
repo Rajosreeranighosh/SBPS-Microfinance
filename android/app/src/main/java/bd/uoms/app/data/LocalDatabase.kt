@@ -356,6 +356,9 @@ interface OutboxDao {
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'REJECTED'")
     fun observeRejectedCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'AUTH_REQUIRED'")
+    fun observeAuthRequiredCount(): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'SYNCED'")
     fun observeSyncedCount(): Flow<Int>
 
