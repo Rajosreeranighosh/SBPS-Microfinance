@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
@@ -55,7 +56,7 @@ class SyncIngestServiceTest {
             new ObjectMapper().readTree("{}")
         );
 
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        assertThrows(ResponseStatusException.class,
             () -> service.ingest(jwt(org, user, device, allowedBranch), new SyncBatchRequest(List.of(event))));
         verifyNoInteractions(jdbc);
     }
