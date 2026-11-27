@@ -2093,3 +2093,179 @@ private fun ChartOfAccountsScreen(bengali: Boolean, onBack: () -> Unit) {
         }
     }
 }
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MemberKycEditorDialog(
+    member: MemberEntity,
+    bengali: Boolean,
+    database: LocalDatabase,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var father by remember { mutableStateOf("") }
+    var mother by remember { mutableStateOf("") }
+    var dob by remember { mutableStateOf("") }
+    var gender by remember { mutableStateOf("") }
+    var occupation by remember { mutableStateOf("") }
+    var income by remember { mutableStateOf("") }
+    var nidMasked by remember { mutableStateOf("") }
+    var presentAddress by remember { mutableStateOf("") }
+    var permanentAddress by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("PENDING") }
+    var nomineeName by remember { mutableStateOf("") }
+    var nomineeRelation by remember { mutableStateOf("") }
+    var nomineePhone by remember { mutableStateOf("") }
+    var nomineeShare by remember { mutableStateOf("100") }
+    var docType by remember { mutableStateOf("NID") }
+    var docReference by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(member.id) {
+        database.memberKycDao().observeProfile(LOCAL_ORGANIZATION_ID, member.id).collect { profile ->
+            if (profile != null && !loaded) {
+                father = profile.fatherOrSpouseName.orEmpty()
+                mother = profile.motherName.orEmpty()
+                dob = profile.dateOfBirth.orEmpty()
+                gender = profile.gender.orEmpty()
+                occupation = profile.occupation.orEmpty()
+                income = profile.monthlyIncomePoisha?.let { (it / 100.0).toString() }.orEmpty()
+                nidMasked = profile.maskedNationalId.orEmpty()
+                presentAddress = profile.presentAddress.orEmpty()
+                permanentAddress = profile.permanentAddress.orEmpty()
+                status = profile.kycStatus
+                loaded = true
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (bengali) "সদস্য KYC: ${member.nameBn}" else "Member KYC: ${member.nameBn}") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(if (bengali) "ব্যক্তিগত ও পরিচয় তথ্য" else "Personal and identity details", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(father, { father = it }, label = { Text(if (bengali) "পিতা / স্বামীর নাম" else "Father / spouse name") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(mother, { mother = it }, label = { Text(if (bengali) "মাতার নাম" else "Mother's name") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(dob, { dob = it }, label = { Text(if (bengali) "জন্ম তারিখ (YYYY-MM-DD)" else "Date of birth (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(gender, { gender = it }, label = { Text(if (bengali) "লিঙ্গ" else "Gender") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(occupation, { occupation = it }, label = { Text(if (bengali) "পেশা" else "Occupation") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(income, { income = it }, label = { Text(if (bengali) "মাসিক আয় (টাকা)" else "Monthly income (BDT)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(nidMasked, { nidMasked = it }, label = { Text(if (bengali) "Masked NID (পুরো নম্বর নয়)" else "Masked NID (not full number)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(presentAddress, { presentAddress = it }, label = { Text(if (bengali) "বর্তমান ঠিকানা" else "Present address") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(permanentAddress, { permanentAddress = it }, label = { Text(if (bengali) "স্থায়ী ঠিকানা" else "Permanent address") }, modifier = Modifier.fillMaxWidth())
+                Text(if (bengali) "যাচাইয়ের অবস্থা" else "Verification status", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("PENDING", "SUBMITTED", "VERIFIED", "REJECTED").forEach { value ->
+                        FilterChip(selected = status == value, onClick = { status = value }, label = { Text(value) })
+                    }
+                }
+                Divider()
+                Text(if (bengali) "নমিনি যোগ" else "Add nominee", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(nomineeName, { nomineeName = it }, label = { Text(if (bengali) "নমিনির নাম" else "Nominee name") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(nomineeRelation, { nomineeRelation = it }, label = { Text(if (bengali) "সম্পর্ক" else "Relationship") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(nomineePhone, { nomineePhone = it }, label = { Text(if (bengali) "ফোন" else "Phone") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(nomineeShare, { nomineeShare = it }, label = { Text(if (bengali) "শেয়ার শতাংশ (১–১০০)" else "Share percentage (1–100)") }, modifier = Modifier.fillMaxWidth())
+                Divider()
+                Text(if (bengali) "ডকুমেন্ট রেফারেন্স" else "Document reference", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(docType, { docType = it }, label = { Text(if (bengali) "ডকুমেন্ট ধরন" else "Document type") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(docReference, { docReference = it }, label = { Text(if (bengali) "লোকাল URI / রেফারেন্স" else "Local URI / reference") }, modifier = Modifier.fillMaxWidth())
+                Text(if (bengali) "এটি এখন ফাইল পিকার নয়; শুধু রেফারেন্স সংরক্ষণ করে।" else "This is a reference field, not a file picker yet.", style = MaterialTheme.typography.bodySmall)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val incomePoisha = if (income.isBlank()) null else income.toDoubleOrNull()?.takeIf { it >= 0 }?.let { (it * 100).toLong() }
+                val share = nomineeShare.toIntOrNull()
+                if (income.isNotBlank() && incomePoisha == null) {
+                    error = if (bengali) "সঠিক আয় লিখুন।" else "Enter a valid income."
+                    return@Button
+                }
+                if (nomineeName.isNotBlank() && (nomineeRelation.isBlank() || share == null || share !in 1..100)) {
+                    error = if (bengali) "নমিনির সম্পর্ক ও ১–১০০ শেয়ার দিন।" else "Enter nominee relationship and a 1–100 share."
+                    return@Button
+                }
+                if (docReference.isNotBlank() && docType.isBlank()) {
+                    error = if (bengali) "ডকুমেন্ট ধরন দিন।" else "Enter document type."
+                    return@Button
+                }
+                scope.launch {
+                    try {
+                        val now = System.currentTimeMillis()
+                        val profile = MemberKycProfileEntity(
+                            organizationId = LOCAL_ORGANIZATION_ID, branchId = member.branchId, memberId = member.id,
+                            fatherOrSpouseName = father.ifBlank { null }, motherName = mother.ifBlank { null },
+                            dateOfBirth = dob.ifBlank { null }, gender = gender.ifBlank { null }, maritalStatus = null,
+                            occupation = occupation.ifBlank { null }, monthlyIncomePoisha = incomePoisha,
+                            educationLevel = null, nationality = "Bangladeshi", birthRegistrationNumber = null,
+                            maskedNationalId = nidMasked.ifBlank { null }, encryptedNationalId = null,
+                            presentAddress = presentAddress.ifBlank { null }, permanentAddress = permanentAddress.ifBlank { null },
+                            emergencyContactName = null, emergencyContactPhone = null, kycStatus = status,
+                            verificationNotes = null, updatedAtEpochMs = now
+                        )
+                        val audit = MemberKycAuditEntity(
+                            organizationId = LOCAL_ORGANIZATION_ID, branchId = member.branchId, memberId = member.id,
+                            action = "KYC_PROFILE_SAVED", actorUserId = null, details = "status=$status", occurredAtEpochMs = now
+                        )
+                        val outbox = OutboxEntity(
+                            organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "MEMBER_KYC", aggregateId = member.id,
+                            eventType = "MEMBER_KYC_PROFILE_SAVED",
+                            payloadJson = org.json.JSONObject().put("memberId", member.id).put("kycStatus", status).toString()
+                        )
+                        database.memberKycDao().saveProfile(profile, audit, outbox)
+
+                        if (nomineeName.isNotBlank() && share != null) {
+                            val nominee = MemberNomineeEntity(
+                                organizationId = LOCAL_ORGANIZATION_ID, branchId = member.branchId, memberId = member.id,
+                                fullName = nomineeName.trim(), relationship = nomineeRelation.trim(),
+                                phone = nomineePhone.ifBlank { null }, dateOfBirth = null, nationalIdMasked = null,
+                                address = null, sharePercent = share
+                            )
+                            val nomineeAudit = MemberKycAuditEntity(
+                                organizationId = LOCAL_ORGANIZATION_ID, branchId = member.branchId, memberId = member.id,
+                                action = "NOMINEE_ADDED", actorUserId = null, details = nominee.fullName
+                            )
+                            val nomineeOutbox = OutboxEntity(
+                                organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "MEMBER_KYC", aggregateId = member.id,
+                                eventType = "MEMBER_NOMINEE_ADDED",
+                                payloadJson = org.json.JSONObject().put("memberId", member.id).put("nomineeId", nominee.id).toString()
+                            )
+                            database.memberKycDao().addNominee(nominee, nomineeAudit, nomineeOutbox)
+                        }
+
+                        if (docReference.isNotBlank()) {
+                            val document = MemberKycDocumentEntity(
+                                organizationId = LOCAL_ORGANIZATION_ID, branchId = member.branchId, memberId = member.id,
+                                documentType = docType.trim(), documentNumberMasked = null, localUri = docReference.trim(),
+                                contentSha256 = null, verificationStatus = "PENDING", verifiedByUserId = null,
+                                verifiedAtEpochMs = null, notes = null
+                            )
+                            val docAudit = MemberKycAuditEntity(
+                                organizationId = LOCAL_ORGANIZATION_ID, branchId = member.branchId, memberId = member.id,
+                                action = "KYC_DOCUMENT_RECORDED", actorUserId = null, details = docType
+                            )
+                            val docOutbox = OutboxEntity(
+                                organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "MEMBER_KYC", aggregateId = member.id,
+                                eventType = "MEMBER_KYC_DOCUMENT_RECORDED",
+                                payloadJson = org.json.JSONObject().put("memberId", member.id).put("documentId", document.id).toString()
+                            )
+                            database.memberKycDao().addDocument(document, docAudit, docOutbox)
+                        }
+                        onDismiss()
+                    } catch (exception: Exception) {
+                        error = exception.message ?: if (bengali) "KYC সংরক্ষণ ব্যর্থ।" else "KYC save failed."
+                    }
+                }
+            }) { Text(if (bengali) "সংরক্ষণ" else "Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(if (bengali) "বন্ধ" else "Close") }
+        }
+    )
+}
