@@ -1,26 +1,64 @@
-# Offline synchronization contract
+# UOMS offline synchronization design
 
-## Write path
-1. Validate the user's role and form fields locally for immediate feedback.
-2. In one Room database transaction, save the local business record and append a UUID-keyed outbox event.
-3. Show the record as **Pending sync**; never imply the server has accepted it.
-4. WorkManager sends pending events over authenticated TLS when connectivity is available.
-5. Server enforces unique (organization_id, idempotency_key) and returns the canonical result.
-6. Mark the event synced only after a successful server acknowledgement.
+## Delivery boundary
+Android remains local-first. A successful local Room transaction and its outbox insert are one atomic operation. A network timeout never rolls back a locally accepted collection, deposit, expense or transfer. The same immutable event UUID is retried until the server returns a durable acknowledgement.
 
-## Retry and conflicts
-- Retry transient network/5xx failures with exponential backoff and jitter.
-- Do not retry permanent validation/authorization errors forever; surface them to an authorized supervisor.
-- A duplicate idempotency key returns the original result, not a second financial posting.
-- Never use last-write-wins for posted transactions, approvals, reversals or ledger entries.
-- Conflicts are retained with server/local versions and require an auditable resolution.
+The server is authoritative for identity, organization/branch membership, authorization, global uniqueness, transfer lifecycle and cross-device reconciliation. A device is authoritative only for its locally captured, not-yet-acknowledged work.
 
-## Field device controls
-- Bind queued events to organization, branch, authenticated user and registered device.
-- Encrypt sensitive local data using Android Keystore-backed keys.
-- Provide device logout/revocation and a documented lost-device process.
-- Do not store plaintext passwords, PINs, full NID values or payment credentials.
-- Define local retention and secure deletion rules with the organization's compliance officer.
+## Event envelope (API v1)
+```json
+{
+  "eventId": "UUID generated once on device",
+  "deviceId": "registered device UUID",
+  "organizationId": "UUID",
+  "branchId": "UUID",
+  "aggregateType": "LOAN_REPAYMENT",
+  "aggregateId": "UUID",
+  "eventType": "LOAN_REPAYMENT_RECORDED",
+  "schemaVersion": 1,
+  "occurredAt": "2026-01-01T10:00:00Z",
+  "payload": {}
+}
+```
+Never send passwords, access tokens, full NID, KYC document bytes or unmasked identity values in an event. KYC document content needs a separate encrypted upload protocol and per-role access checks.
 
-## Not implemented yet
-The first commit contains the local Room foundation and outbox data model only. Worker, API client, login, encryption and server-side idempotency endpoint are follow-up implementation tasks.
+## Idempotency and conflict policy
+- Primary idempotency key: (organization_id, event_id). A repeated event with the same canonical payload hash receives the original acknowledgement and is not applied twice.
+- Reusing an event ID with a different payload hash is rejected and recorded as a security/integrity conflict (HTTP 409).
+- Every financial event must also retain its domain idempotency key/receipt identifier. Event-level idempotency does not replace repayment, savings, cash-movement or journal uniqueness.
+- Events are append-only. Never last-write-wins merge balances, journal lines, receipts, repayments or transfer states.
+- Non-financial profile edits may use optimistic version checks and a reviewable conflict queue.
+- Financial corrections are new, linked reversal/adjustment events. Never mutate a posted event to resolve a conflict.
+
+## Device authentication and authorization
+Use TLS only. Register devices through an administrator-approved enrollment flow. Issue short-lived signed access tokens with organization, user, device, allowed branch IDs, role/scope and expiry claims. Store refresh credentials in Android Keystore-backed encrypted storage; support remote device revocation and token rotation. Never trust organizationId/branchId from request JSON without comparing them to signed claims and server membership.
+
+The server must enforce organization isolation on every query and write, branch-level access on every branch resource, role/scope checks on sensitive actions, and rate limits on authentication and sync endpoints. Signing keys and database credentials must be supplied through deployment secrets, never committed.
+
+## Retry and recovery
+1. Read pending outbox rows in stable creation order.
+2. Send a bounded batch with the same event IDs on every retry.
+3. Server responds per event: accepted/applied, duplicate, retryable or conflict.
+4. Mark only acknowledged/duplicate rows synced. Keep retryable rows pending with exponential backoff and jitter.
+5. Persist conflict responses for operator review; never discard or auto-rewrite payloads.
+6. Download server changes using a cursor; apply each page and advance the cursor in one local database transaction.
+7. On reinstall/device replacement, re-enroll the device and perform a server snapshot plus cursor-based catch-up. Never restore another device's credentials.
+
+## Branch transfer synchronization
+A transfer has one UUID across devices and one canonical server lifecycle: PENDING -> RECEIVED or PENDING -> CANCELLED. Source branch creates it; destination branch confirms receipt; only source branch may cancel while pending. The server serializes competing receive/cancel commands in a database transaction and rejects illegal transitions. Source and destination accounting movements are separately recorded and reconciled; no device may manufacture a RECEIVED state by editing a local row.
+
+## Server audit and financial integrity
+Persist actor, device, organization, branch, event ID, action, resource, server timestamp and correlation ID. Audit records are append-only. Validate amount > 0, organization/branch ownership, receipt uniqueness, balanced journal debits/credits, allowed account classes and transfer source/destination consistency before applying financial events. Alert on hash mismatch, duplicate business idempotency key with changed content, negative/invalid balances, missing transfer counterpart and unbalanced journal batches.
+
+## Initial database foundation
+`database/migrations/V001__offline_sync_foundation.sql` defines organization/branch/user membership, device enrollment, idempotent event storage, conflict records, immutable audit records, canonical branch-transfer lifecycle and financial integrity-check results. This is a schema foundation, not a deployed server or a completed authentication system.
+
+## Delivery sequence
+1. PostgreSQL schema and API contract (initial foundation).
+2. Spring Boot API: device enrollment, JWT resource server, organization/branch bootstrap, batch event ingest and cursor download.
+3. Android HTTP client + WorkManager worker, durable backoff, acknowledgements and conflict inbox.
+4. Server-side domain handlers for repayments, savings, cash movements, journals and transfers.
+5. Cross-device integration tests, migration/restore tests, threat model, penetration testing and operational monitoring.
+
+## Production gate
+Do not use this development build for live customer funds until server authentication, authorization, backups, restore drills, financial reconciliation, audit retention, privacy controls, regulatory/legal review and independent security testing are complete.
