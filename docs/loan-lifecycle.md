@@ -27,8 +27,8 @@ This is a development foundation, not a production microfinance ledger.
 - The Room disbursement DAO now checks approved principal equality, organization/branch scope, sequential installment numbers, and strictly increasing due dates before saving a loan schedule.
 - Disbursement journal posting is still not implemented.
 - Schema v5 adds nullable principal/interest component fields to installment rows. Newly generated schedules populate all four component balances; migrated legacy rows remain unclassified until reconciled from authoritative records.
-- A pure repayment-allocation preview planner now exists. It requires an explicit component-priority policy, allocates only against installments due by the collection timestamp, and refuses legacy rows whose component balances are unknown. The Room posting method now accepts explicit allocation rows; the preview-to-posting integration and collection UI remain incomplete.
-- Installment allocation, partial-payment allocation, overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
+- The repayment-allocation planner requires an explicit component-priority policy, allocates due installments first, and includes future installments only when advance payment is explicitly enabled. The Collections tab previews and posts the exact allocation through the Room transaction. The preview timestamp is frozen and reused as the posting timestamp so due-date eligibility cannot change between preview and save.
+- Installment allocation and partial-payment allocation are implemented for supported principal/interest splits. Overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
 - The new allocated repayment DAO requires exact allocation of the collected amount to installment principal/interest components. Future-dated installment allocations require explicit advance authorization. Fees, penalties, and unapplied cash are rejected/not supported.
 - No double-entry accounting journal is posted for disbursement or collection.
 - Offline outbox events are persisted, but authenticated server synchronization, server-side idempotency, conflict resolution, and audit review are not yet implemented.
@@ -39,7 +39,7 @@ This is a development foundation, not a production microfinance ledger.
 1. Define and approve the institution's loan calculation policy: flat vs reducing balance, day-count convention, rounding, payment frequency, first due date, grace period, fees, and early/late payment treatment.
 2. Implement deterministic schedule calculation with decimal-safe arithmetic and unit tests against approved examples.
 3. Implement disbursement with schedule persistence and balanced accounting journal entries.
-4. Obtain formal approval for component priority and oldest-due ordering; integrate the explicit-policy preview with the allocated Room transaction. Advance installment collections are now supported behind an explicit caller authorization flag; the institution must approve when staff may use it. Fees and penalties remain unsupported.
+4. Complete formal approval and centrally enforce component priority, oldest-due ordering, and advance-payment authorization. The local UI currently requires operator acknowledgements, but these are not centrally managed controls. Fees and penalties remain unsupported.
 5. Add reversals and correction workflows without editing posted financial records.
 6. Add server APIs with authorization, tenant/branch validation, idempotency, immutable audit trail, and reconciliation.
 7. Add migration tests, backup/restore tests, offline/online conflict tests, and financial invariant tests.
