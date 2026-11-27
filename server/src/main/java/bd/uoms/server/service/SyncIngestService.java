@@ -108,6 +108,61 @@ public class SyncIngestService {
         return new SyncBatchResponse(results);
     }
 
+    public bd.uoms.server.api.SyncChangeResponse changes(Jwt jwt, UUID branchId, long afterSequence, int requestedLimit) {
+        if (afterSequence < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cursor must be zero or greater");
+        int limit = Math.max(1, Math.min(requestedLimit, 200));
+        UUID org = claimUuid(jwt, "organization_id");
+        UUID user = claimUuid(jwt, "user_id");
+        UUID device = claimUuid(jwt, "device_id");
+        List<String> branchClaims = jwt.getClaimAsStringList("branch_ids") == null
+            ? List.of() : jwt.getClaimAsStringList("branch_ids");
+        if (!branchClaims.contains(branchId.toString())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Branch is outside token scope");
+        }
+        Boolean authorized = jdbc.queryForObject("""
+            SELECT EXISTS (
+              SELECT 1 FROM registered_devices d
+              JOIN app_users u ON u.id=d.user_id AND u.organization_id=d.organization_id
+              JOIN user_branch_roles r ON r.organization_id=d.organization_id AND r.user_id=d.user_id
+              WHERE d.id=? AND d.organization_id=? AND d.user_id=? AND d.status='ACTIVE'
+                AND u.status='ACTIVE' AND r.branch_id=?
+            )
+            """, Boolean.class, device, org, user, branchId);
+        if (!Boolean.TRUE.equals(authorized)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Device or user is not authorized for this branch");
+        }
+        List<bd.uoms.server.api.SyncChangeResponse.Change> rows = jdbc.query("""
+            SELECT event_id, branch_id, aggregate_type, aggregate_id, event_type,
+                   schema_version, client_occurred_at, server_sequence, processing_status, payload::text AS payload
+            FROM sync_events
+            WHERE organization_id=? AND branch_id=? AND server_sequence>?
+            ORDER BY server_sequence
+            LIMIT ?
+            """, (rs, row) -> {
+                try {
+                    return new bd.uoms.server.api.SyncChangeResponse.Change(
+                        rs.getObject("event_id", UUID.class),
+                        rs.getObject("branch_id", UUID.class),
+                        rs.getString("aggregate_type"),
+                        rs.getObject("aggregate_id", UUID.class),
+                        rs.getString("event_type"),
+                        rs.getInt("schema_version"),
+                        rs.getTimestamp("client_occurred_at").toInstant(),
+                        rs.getLong("server_sequence"),
+                        rs.getString("processing_status"),
+                        canonicalMapper.readTree(rs.getString("payload"))
+                    );
+                } catch (JsonProcessingException ex) {
+                    throw new IllegalStateException("Stored sync payload is invalid JSON", ex);
+                }
+            }, org, branchId, afterSequence, limit + 1);
+        boolean hasMore = rows.size() > limit;
+        List<bd.uoms.server.api.SyncChangeResponse.Change> page = hasMore
+            ? new ArrayList<>(rows.subList(0, limit)) : rows;
+        long nextCursor = page.isEmpty() ? afterSequence : page.get(page.size() - 1).serverSequence();
+        return new bd.uoms.server.api.SyncChangeResponse(nextCursor, hasMore, page);
+    }
+
     private UUID claimUuid(Jwt jwt, String name) {
         try { return UUID.fromString(jwt.getClaimAsString(name)); }
         catch (Exception ex) { throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Required token claim missing: " + name); }
