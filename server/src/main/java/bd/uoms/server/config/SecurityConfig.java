@@ -19,6 +19,7 @@ public class SecurityConfig {
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/sync/events").hasAuthority("SCOPE_sync:write")
                 .requestMatchers(HttpMethod.GET, "/api/v1/bootstrap", "/api/v1/sync/changes").hasAuthority("SCOPE_sync:read")
+                .requestMatchers("/api/v1/admin/devices/**").hasAuthority("SCOPE_devices:admin")
                 .anyRequest().authenticated())
             .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))
             .build();
