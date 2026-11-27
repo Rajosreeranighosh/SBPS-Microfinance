@@ -379,7 +379,7 @@ class LoanRepaymentTransactionTest {
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking { dao.postCashMovement(movement, event) }
         }
-        assertEquals(emptyList<OutboxEntity>(), database.outboxDao().pending().first())
+        assertEquals(emptyList<OutboxEntity>(), database.outboxDao().pending())
     }
 
     @Test
