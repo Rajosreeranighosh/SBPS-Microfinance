@@ -362,8 +362,14 @@ interface OutboxDao {
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'SYNCED'")
     fun observeSyncedCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'UPLOADED'")
+    fun observeUploadedCount(): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun enqueue(event: OutboxEntity)
+
+    @Query("UPDATE sync_outbox SET syncStatus = 'UPLOADED', lastError = NULL WHERE id = :eventId")
+    suspend fun markUploaded(eventId: String)
 
     @Query("UPDATE sync_outbox SET syncedAtEpochMs = :syncedAt, syncStatus = 'SYNCED', lastError = NULL WHERE id = :eventId")
     suspend fun markSynced(eventId: String, syncedAt: Long)
@@ -1746,7 +1752,7 @@ interface GeneralLedgerDao {
         MemberEntity::class, MemberKycProfileEntity::class, MemberNomineeEntity::class, MemberKycDocumentEntity::class, MemberKycAuditEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, BranchCashTransferEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1948,6 +1954,12 @@ abstract class LocalDatabase : RoomDatabase() {
         }
 
 
+        private val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE sync_outbox SET syncStatus = 'UPLOADED' WHERE syncStatus = 'SYNCED' AND syncedAtEpochMs IS NULL")
+            }
+        }
+
         private val MIGRATION_17_18 = object : Migration(17, 18) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_outbox_syncStatus_createdAtEpochMs ON sync_outbox(syncStatus, createdAtEpochMs)")
@@ -1982,7 +1994,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19).build().also { INSTANCE = it }
             }
     }
 }
