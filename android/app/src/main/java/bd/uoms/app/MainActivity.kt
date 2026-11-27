@@ -113,9 +113,12 @@ private fun UomsApp() {
     var showLoans by remember { mutableStateOf(false) }
     var showAccounting by remember { mutableStateOf(false) }
     var showReports by remember { mutableStateOf(false) }
+    var showMappings by remember { mutableStateOf(false) }
 
     MaterialTheme {
-        if (showReports) {
+        if (showMappings) {
+            AccountingMappingsScreen(bengali = bengali, onBack = { showMappings = false })
+        } else if (showReports) {
             AccountingReportsScreen(bengali = bengali, onBack = { showReports = false })
         } else if (showAccounting) {
             ChartOfAccountsScreen(bengali = bengali, onBack = { showAccounting = false })
@@ -164,6 +167,14 @@ private fun UomsApp() {
                             headlineContent = { Text(if (bengali) "হিসাব প্রতিবেদন" else "Accounting reports") },
                             supportingContent = { Text(if (bengali) "খতিয়ান, আয়-ব্যয়, প্রাপ্তি-প্রদান ও উদ্বৃত্তপত্র" else "Ledger, income/expense, receipts/payments and balance sheet") },
                             leadingContent = { Icon(Icons.Default.Assessment, contentDescription = null) },
+                            trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) }
+                        )
+                    }
+                    OutlinedCard(onClick = { showMappings = true }, modifier = Modifier.fillMaxWidth()) {
+                        ListItem(
+                            headlineContent = { Text(if (bengali) "লেনদেনের হিসাব সংযোগ" else "Transaction account mappings") },
+                            supportingContent = { Text(if (bengali) "ঋণ, সঞ্চয়, আয়-ব্যয়ের জন্য প্রতিষ্ঠানের খাত নির্ধারণ" else "Configure institution-approved heads for loans, savings and cash movements") },
+                            leadingContent = { Icon(Icons.Default.AccountTree, contentDescription = null) },
                             trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) }
                         )
                     }
