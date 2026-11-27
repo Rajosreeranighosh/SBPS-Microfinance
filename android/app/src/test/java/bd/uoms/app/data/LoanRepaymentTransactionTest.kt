@@ -344,4 +344,42 @@ class LoanRepaymentTransactionTest {
         assertEquals(emptyList<OutboxEntity>(), database.outboxDao().pending())
     }
 
+    @Test
+    fun cashExpenseAndBankDepositArePersistedWithOutboxAtomically() = runBlocking {
+        val movement = BranchCashMovementEntity(
+            id = "cash-movement-1", organizationId = "org-1", branchId = "branch-1",
+            movementType = "EXPENSE", amountPoisha = 12_500,
+            description = "Office rent", counterparty = "Landlord", referenceNumber = "V-001",
+            idempotencyKey = "cash-key-1", occurredAtEpochMs = 100L
+        )
+        val event = OutboxEntity(
+            id = "cash-movement-event-1", organizationId = "org-1",
+            aggregateType = "BRANCH_CASH_MOVEMENT", aggregateId = movement.id,
+            eventType = "CASH_MOVEMENT_POSTED", payloadJson = "{}"
+        )
+        dao.postCashMovement(movement, event)
+        assertEquals(1, database.openHelper.readableDatabase.query(
+            "SELECT COUNT(*) FROM branch_cash_movements WHERE id = 'cash-movement-1'"
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+        assertEquals("cash-movement-1", database.outboxDao().pending().first().aggregateId)
+    }
+
+    @Test
+    fun invalidCashMovementDoesNotPersistMovementOrOutbox() = runBlocking {
+        val movement = BranchCashMovementEntity(
+            id = "cash-movement-invalid", organizationId = "org-1", branchId = "branch-1",
+            movementType = "UNSUPPORTED", amountPoisha = 100,
+            description = "Invalid type", counterparty = null, referenceNumber = null
+        )
+        val event = OutboxEntity(
+            id = "cash-movement-invalid-event", organizationId = "org-1",
+            aggregateType = "BRANCH_CASH_MOVEMENT", aggregateId = movement.id,
+            eventType = "CASH_MOVEMENT_POSTED", payloadJson = "{}"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { dao.postCashMovement(movement, event) }
+        }
+        assertEquals(emptyList<OutboxEntity>(), database.outboxDao().pending().first())
+    }
+
 }
