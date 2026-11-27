@@ -336,6 +336,7 @@ private fun MemberManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                         singleLine = true
                     )
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
             },
             confirmButton = {
                 Button(
