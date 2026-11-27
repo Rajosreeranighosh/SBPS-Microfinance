@@ -1220,6 +1220,9 @@ private fun LoanCollectionsPanel(
     val pendingIncomingTransfers by dao.observePendingIncomingTransfers(
         LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID
     ).collectAsState(initial = emptyList())
+    val pendingOutgoingTransfers by dao.observePendingOutgoingTransfers(
+        LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID
+    ).collectAsState(initial = emptyList())
     val cashClosing by dao.observeCashDayClosing(
         LOCAL_ORGANIZATION_ID, LOCAL_BRANCH_ID, reportDate.toString()
     ).collectAsState(initial = null)
@@ -1469,6 +1472,62 @@ private fun LoanCollectionsPanel(
                             }
                         }
                     ) { Text(if (bengali) "নগদ লেনদেন সংরক্ষণ" else "Save cash movement") }
+                }
+                if (pendingOutgoingTransfers.isNotEmpty()) {
+                    ElevatedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (bengali) "প্রেরিত—গ্রহণের অপেক্ষায়" else "Outgoing transfers awaiting receipt",
+                                style = MaterialTheme.typography.titleMedium)
+                            pendingOutgoingTransfers.forEach { transfer ->
+                                HorizontalDivider()
+                                Text("Ref: ${transfer.id}", style = MaterialTheme.typography.titleSmall)
+                                Text((if (bengali) "গন্তব্য শাখা" else "Destination branch") + ": ${transfer.destinationBranchId}")
+                                Text((if (bengali) "পরিমাণ" else "Amount") + ": BDT " +
+                                    "%.2f".format(transfer.amountPoisha / 100.0))
+                                OutlinedButton(
+                                    enabled = !isPostingCashMovement,
+                                    onClick = {
+                                        isPostingCashMovement = true
+                                        scope.launch {
+                                            cashMovementError = null
+                                            runCatching {
+                                                val cancelledAt = System.currentTimeMillis()
+                                                val reversal = bd.uoms.app.data.BranchCashMovementEntity(
+                                                    organizationId = transfer.organizationId,
+                                                    branchId = LOCAL_BRANCH_ID,
+                                                    movementType = "TRANSFER_CANCEL",
+                                                    amountPoisha = transfer.amountPoisha,
+                                                    description = "Cancel transfer: ${transfer.description}",
+                                                    counterparty = transfer.destinationBranchId,
+                                                    referenceNumber = transfer.id,
+                                                    idempotencyKey = "${transfer.id}:CANCEL",
+                                                    occurredAtEpochMs = cancelledAt
+                                                )
+                                                val cancelEvent = OutboxEntity(
+                                                    organizationId = transfer.organizationId,
+                                                    aggregateType = "BRANCH_CASH_TRANSFER",
+                                                    aggregateId = transfer.id,
+                                                    eventType = "CASH_TRANSFER_CANCELLED",
+                                                    payloadJson = JSONObject()
+                                                        .put("transferId", transfer.id)
+                                                        .put("sourceBranchId", LOCAL_BRANCH_ID)
+                                                        .put("amountPoisha", transfer.amountPoisha)
+                                                        .put("cancelledAtEpochMs", cancelledAt)
+                                                        .toString()
+                                                )
+                                                dao.cancelPendingCashTransfer(
+                                                    transfer.organizationId, transfer.id, LOCAL_BRANCH_ID,
+                                                    reversal, cancelEvent
+                                                )
+                                            }.onFailure {
+                                                cashMovementError = it.message ?: "Unable to cancel transfer"
+                                            }.also { isPostingCashMovement = false }
+                                        }
+                                    }
+                                ) { Text(if (bengali) "স্থানান্তর বাতিল" else "Cancel transfer") }
+                            }
+                        }
+                    }
                 }
                 if (pendingIncomingTransfers.isNotEmpty()) {
                     ElevatedCard(Modifier.fillMaxWidth()) {
