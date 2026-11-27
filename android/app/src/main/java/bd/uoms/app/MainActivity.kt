@@ -27,6 +27,14 @@ import bd.uoms.app.data.SavingsTransactionEntity
 import bd.uoms.app.data.LoanProductEntity
 import bd.uoms.app.data.LoanApplicationEntity
 import bd.uoms.app.data.LoanEntity
+import bd.uoms.app.data.LoanInstallmentEntity
+import bd.uoms.app.data.LoanRepaymentEntity
+import bd.uoms.app.data.LoanRepaymentAllocationEntity
+import bd.uoms.app.domain.InstallmentBalanceSnapshot
+import bd.uoms.app.domain.RepaymentAllocationPlanner
+import bd.uoms.app.domain.RepaymentAllocationPolicy
+import bd.uoms.app.domain.RepaymentComponentOrder
+import kotlinx.coroutines.flow.flowOf
 import bd.uoms.app.domain.LoanDisbursementPlanBuilder
 import bd.uoms.app.domain.LoanDisbursementScheduleFactory
 import bd.uoms.app.domain.RepaymentInterval
@@ -842,7 +850,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
             title = { Text(if (bengali) "ঋণ ব্যবস্থাপনা" else "Loan management") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } },
             actions = {
-                TextButton(onClick = {
+                if (tab < 2) TextButton(onClick = {
                     clearForm()
                     dialog = if (tab == 0) "PRODUCT" else "APPLICATION"
                 }) { Icon(Icons.Default.Add, contentDescription = null); Text(if (bengali) "নতুন" else "Add") }
@@ -853,6 +861,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(if (bengali) "ঋণ পণ্য" else "Products") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (bengali) "আবেদন" else "Applications") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text(if (bengali) "আদায়" else "Collections") })
             }
             Spacer(Modifier.height(12.dp))
             if (tab == 0) {
@@ -868,7 +877,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                         }
                     }
                 }
-            } else {
+            } else if (tab == 1) {
                 Text(if (bengali) "মোট আবেদন: ${applications.size}" else "Applications: ${applications.size}")
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(applications, key = { it.id }) { application ->
@@ -905,6 +914,8 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                         }
                     }
                 }
+            } else {
+                LoanCollectionsPanel(bengali = bengali, dao = dao, members = members)
             }
         }
     }
