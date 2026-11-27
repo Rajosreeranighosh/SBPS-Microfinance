@@ -507,7 +507,10 @@ data class LoanRepaymentAllocationEntity(
 data class BranchCashMovementSummary(
     val loanCollectionsPoisha: Long,
     val savingsDepositsPoisha: Long,
-    val savingsWithdrawalsPoisha: Long
+    val savingsWithdrawalsPoisha: Long,
+    val expensesPoisha: Long,
+    val bankDepositsPoisha: Long,
+    val bankWithdrawalsPoisha: Long
 )
 
 data class FieldOfficerCollectionSummary(
@@ -536,7 +539,22 @@ interface LoanDao {
             WHERE organizationId = :organizationId AND branchId = :branchId
               AND transactionType = 'WITHDRAWAL'
               AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
-              AS savingsWithdrawalsPoisha
+              AS savingsWithdrawalsPoisha,
+          COALESCE((SELECT SUM(amountPoisha) FROM branch_cash_movements
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND movementType = 'EXPENSE'
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS expensesPoisha,
+          COALESCE((SELECT SUM(amountPoisha) FROM branch_cash_movements
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND movementType = 'BANK_DEPOSIT'
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS bankDepositsPoisha,
+          COALESCE((SELECT SUM(amountPoisha) FROM branch_cash_movements
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND movementType = 'BANK_WITHDRAWAL'
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS bankWithdrawalsPoisha
     """)
     fun observeBranchCashMovements(
         organizationId: String, branchId: String, startEpochMs: Long, endEpochMs: Long
@@ -553,12 +571,15 @@ interface LoanDao {
         require(closing.businessDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")))
         require(closing.openingCashPoisha >= 0 && closing.countedClosingPoisha >= 0)
         require(closing.loanCollectionsPoisha >= 0 && closing.savingsDepositsPoisha >= 0 &&
-            closing.savingsWithdrawalsPoisha >= 0)
-        val expected = Math.subtractExact(
-            Math.addExact(closing.openingCashPoisha,
-                Math.addExact(closing.loanCollectionsPoisha, closing.savingsDepositsPoisha)),
-            closing.savingsWithdrawalsPoisha
+            closing.savingsWithdrawalsPoisha >= 0 && closing.expensesPoisha >= 0 &&
+            closing.bankDepositsPoisha >= 0 && closing.bankWithdrawalsPoisha >= 0)
+        val cashIn = Math.addExact(
+            Math.addExact(closing.loanCollectionsPoisha, closing.savingsDepositsPoisha),
+            closing.bankWithdrawalsPoisha
         )
+        val cashOut = Math.addExact(closing.savingsWithdrawalsPoisha,
+            Math.addExact(closing.expensesPoisha, closing.bankDepositsPoisha))
+        val expected = Math.addExact(closing.openingCashPoisha, Math.subtractExact(cashIn, cashOut))
         require(expected == closing.expectedClosingPoisha)
         require(Math.subtractExact(closing.countedClosingPoisha, expected) == closing.variancePoisha)
         require(event.organizationId == closing.organizationId &&
@@ -866,7 +887,7 @@ interface LoanDao {
 @Database(
     entities = [
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
-        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, OutboxEntity::class
+        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, OutboxEntity::class
     ],
     version = 10,
     exportSchema = true
