@@ -141,7 +141,7 @@ private fun UomsApp() {
                     val comingSoon = if (bengali) {
                         listOf("সঞ্চয়", "ঋণ ব্যবস্থাপনা", "কিস্তি আদায়", "হিসাবরক্ষণ", "শাখা ও কর্মী", "রিপোর্ট")
                     } else {
-                        listOf("Savings", "Loans", "Collections", "Accounting", "Branches & Staff", "Reports")
+                        listOf("Loans", "Collections", "Accounting", "Branches & Staff", "Reports")
                     }
                     comingSoon.forEach { label ->
                         ListItem(
