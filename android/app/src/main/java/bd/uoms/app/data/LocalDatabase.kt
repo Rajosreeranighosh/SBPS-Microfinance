@@ -191,7 +191,8 @@ data class OutboxEntity(
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val attempts: Int = 0,
     val syncedAtEpochMs: Long? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val syncStatus: String = "PENDING"
 )
 
 @Dao
@@ -343,14 +344,20 @@ interface MemberGroupDao {
 
 @Dao
 interface OutboxDao {
-    @Query("SELECT * FROM sync_outbox WHERE syncedAtEpochMs IS NULL ORDER BY createdAtEpochMs LIMIT :limit")
+    @Query("SELECT * FROM sync_outbox WHERE syncedAtEpochMs IS NULL AND syncStatus = 'PENDING' ORDER BY createdAtEpochMs LIMIT :limit")
     suspend fun pending(limit: Int = 100): List<OutboxEntity>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun enqueue(event: OutboxEntity)
 
-    @Query("UPDATE sync_outbox SET syncedAtEpochMs = :syncedAt WHERE id = :eventId")
+    @Query("UPDATE sync_outbox SET syncedAtEpochMs = :syncedAt, syncStatus = 'SYNCED', lastError = NULL WHERE id = :eventId")
     suspend fun markSynced(eventId: String, syncedAt: Long)
+
+    @Query("UPDATE sync_outbox SET syncStatus = 'CONFLICT', lastError = :error WHERE id = :eventId")
+    suspend fun markConflict(eventId: String, error: String)
+
+    @Query("UPDATE sync_outbox SET syncStatus = 'REJECTED', lastError = :error WHERE id = :eventId")
+    suspend fun markRejected(eventId: String, error: String)
 
     @Query("UPDATE sync_outbox SET attempts = attempts + 1, lastError = :error WHERE id = :eventId")
     suspend fun recordFailure(eventId: String, error: String)
@@ -1718,7 +1725,7 @@ interface GeneralLedgerDao {
         MemberEntity::class, MemberKycProfileEntity::class, MemberNomineeEntity::class, MemberKycDocumentEntity::class, MemberKycAuditEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, BranchCashTransferEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1920,6 +1927,13 @@ abstract class LocalDatabase : RoomDatabase() {
         }
 
 
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sync_outbox ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_outbox_syncStatus_createdAtEpochMs ON sync_outbox(syncStatus, createdAtEpochMs)")
+            }
+        }
+
         private val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS member_kyc_profiles (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, memberId TEXT NOT NULL, fatherOrSpouseName TEXT, motherName TEXT, dateOfBirth TEXT, gender TEXT, maritalStatus TEXT, occupation TEXT, monthlyIncomePoisha INTEGER, educationLevel TEXT, nationality TEXT, birthRegistrationNumber TEXT, maskedNationalId TEXT, encryptedNationalId TEXT, presentAddress TEXT, permanentAddress TEXT, emergencyContactName TEXT, emergencyContactPhone TEXT, kycStatus TEXT NOT NULL, verificationNotes TEXT, createdAtEpochMs INTEGER NOT NULL, updatedAtEpochMs INTEGER NOT NULL)")
@@ -1941,7 +1955,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17).build().also { INSTANCE = it }
             }
     }
 }
