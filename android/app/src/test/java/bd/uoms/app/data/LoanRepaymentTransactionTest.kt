@@ -86,6 +86,7 @@ class LoanRepaymentTransactionTest {
         memberId: String = "member-1"
     ) = LoanRepaymentEntity(
         id = id,
+        receiptNumber = "UOMS-RCPT-$id",
         organizationId = organizationId,
         branchId = branchId,
         loanId = "loan-1",
