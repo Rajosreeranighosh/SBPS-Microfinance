@@ -122,14 +122,206 @@ public class SyncIngestService {
                 VALUES (?,?,?,?,'SYNC_EVENT_ACCEPTED','SYNC_EVENT',?,?,?::jsonb)
                 """, event.organizationId(), event.branchId(), claimUser, event.deviceId(),
                 event.eventId(), event.eventId(), writeJson(Map.of("eventType", event.eventType())));
-            SyncBatchResponse.EventResult transferResult = applyBranchTransfer(event, claimUser);
-            if (transferResult != null) {
-                results.add(transferResult);
+            SyncBatchResponse.EventResult domainResult = applyBranchTransfer(event, claimUser);
+            if (domainResult == null) domainResult = applyMasterDataEvent(event, claimUser);
+            if (domainResult != null) {
+                results.add(domainResult);
             } else {
                 results.add(new SyncBatchResponse.EventResult(event.eventId(), "ACCEPTED", "Stored; domain application is pending"));
             }
         }
         return new SyncBatchResponse(results);
+    }
+
+    private SyncBatchResponse.EventResult applyMasterDataEvent(SyncEventRequest event, UUID actorUserId) {
+        var p = event.payload();
+        UUID id;
+        try {
+            id = UUID.fromString(p.path("id").asText(event.aggregateId().toString()));
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_MASTER_DATA_ID", "Master-data ID is invalid");
+        }
+        if (!id.equals(event.aggregateId())) {
+            return recordDomainConflict(event, actorUserId, "MASTER_DATA_ID_MISMATCH", "Payload ID does not match aggregate ID");
+        }
+        String branchText = p.path("branchId").asText("");
+        if (!branchText.isBlank()) {
+            try {
+                if (!event.branchId().equals(UUID.fromString(branchText))) {
+                    return recordDomainConflict(event, actorUserId, "MASTER_DATA_BRANCH_MISMATCH", "Payload branch does not match authorized event branch");
+                }
+            } catch (Exception ex) {
+                return recordDomainConflict(event, actorUserId, "INVALID_MASTER_DATA_BRANCH", "Payload branch ID is invalid");
+            }
+        }
+        int inserted;
+        switch (event.eventType()) {
+            case "MEMBER_CREATED" -> {
+                inserted = jdbc.update("""
+                    INSERT INTO server_members
+                      (organization_id,id,branch_id,member_number,name_bn,name_en,phone,status)
+                    VALUES (?,?,?,?,?,?,?,'ACTIVE')
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, event.branchId(), p.path("memberNumber").asText(),
+                    p.path("nameBn").asText(), optionalText(p,"nameEn"), optionalText(p,"phone"));
+            }
+            case "CENTER_CREATED" -> {
+                inserted = jdbc.update("""
+                    INSERT INTO server_centers
+                      (organization_id,id,branch_id,code,name_bn,name_en,meeting_day)
+                    VALUES (?,?,?,?,?,?,?)
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, event.branchId(), p.path("code").asText(),
+                    p.path("nameBn").asText(), optionalText(p,"nameEn"), optionalText(p,"meetingDay"));
+            }
+            case "FIELD_OFFICER_CREATED" -> {
+                inserted = jdbc.update("""
+                    INSERT INTO server_field_officers
+                      (organization_id,id,branch_id,employee_code,name_bn,name_en,phone)
+                    VALUES (?,?,?,?,?,?,?)
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, event.branchId(), p.path("employeeCode").asText(),
+                    p.path("nameBn").asText(), optionalText(p,"nameEn"), optionalText(p,"phone"));
+            }
+            case "MEMBER_GROUP_CREATED" -> {
+                UUID centerId = uuidField(p,"centerId");
+                UUID officerId = optionalUuidField(p,"fieldOfficerId");
+                inserted = jdbc.update("""
+                    INSERT INTO server_member_groups
+                      (organization_id,id,branch_id,center_id,field_officer_id,code,name_bn,name_en,meeting_day)
+                    SELECT ?,?,?,?,?,?,?,?,?
+                    WHERE EXISTS (SELECT 1 FROM server_centers WHERE organization_id=? AND id=? AND branch_id=?)
+                    AND (? IS NULL OR EXISTS (SELECT 1 FROM server_field_officers WHERE organization_id=? AND id=? AND branch_id=?))
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, event.branchId(), centerId, officerId,
+                    p.path("code").asText(), p.path("nameBn").asText(), optionalText(p,"nameEn"),
+                    optionalText(p,"meetingDay"), event.organizationId(), centerId, event.branchId(),
+                    officerId, event.organizationId(), officerId, event.branchId());
+            }
+            case "SAVINGS_PRODUCT_CREATED" -> {
+                inserted = jdbc.update("""
+                    INSERT INTO server_savings_products
+                      (organization_id,id,code,name_bn,name_en,minimum_balance_paisa,annual_rate_basis_points)
+                    VALUES (?,?,?,?,?,?,?)
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, p.path("code").asText(), p.path("nameBn").asText(),
+                    optionalText(p,"nameEn"), p.path("minimumBalancePoisha").asLong(0),
+                    p.path("annualRateBasisPoints").asInt(0));
+            }
+            case "SAVINGS_ACCOUNT_OPENED" -> {
+                UUID memberId = uuidField(p,"memberId");
+                UUID productId = uuidField(p,"productId");
+                inserted = jdbc.update("""
+                    INSERT INTO server_savings_accounts
+                      (organization_id,id,branch_id,member_id,product_id,account_number)
+                    SELECT ?,?,?,?,?,?
+                    WHERE EXISTS (SELECT 1 FROM server_members WHERE organization_id=? AND id=? AND branch_id=?)
+                    AND EXISTS (SELECT 1 FROM server_savings_products WHERE organization_id=? AND id=? AND status='ACTIVE')
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, event.branchId(), memberId, productId,
+                    p.path("accountNumber").asText(), event.organizationId(), memberId, event.branchId(),
+                    event.organizationId(), productId);
+            }
+            case "LOAN_PRODUCT_CREATED" -> {
+                inserted = jdbc.update("""
+                    INSERT INTO server_loan_products
+                      (organization_id,id,code,name_bn,annual_rate_basis_points,term_months)
+                    VALUES (?,?,?,?,?,?)
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, p.path("code").asText(), optionalText(p,"nameBn"),
+                    p.path("annualRateBasisPoints").asInt(0), p.path("termMonths").asInt(1));
+            }
+            case "LOAN_APPLICATION_SUBMITTED" -> {
+                UUID memberId = uuidField(p,"memberId");
+                UUID productId = uuidField(p,"productId");
+                long principal = p.path("requestedPrincipalPoisha").asLong(-1);
+                if (principal <= 0) {
+                    return recordDomainConflict(event, actorUserId, "INVALID_LOAN_PRINCIPAL", "Requested loan principal must be positive");
+                }
+                inserted = jdbc.update("""
+                    INSERT INTO server_loan_applications
+                      (organization_id,id,branch_id,member_id,product_id,application_number,
+                       requested_principal_paisa,requested_term_months)
+                    SELECT ?,?,?,?,?,?,?,p.term_months
+                    FROM server_loan_products p
+                    WHERE p.organization_id=? AND p.id=? AND p.status='ACTIVE'
+                      AND EXISTS (SELECT 1 FROM server_members m WHERE m.organization_id=? AND m.id=? AND m.branch_id=?)
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, event.branchId(), memberId, productId,
+                    p.path("applicationNumber").asText(), principal, event.organizationId(), productId,
+                    event.organizationId(), memberId, event.branchId());
+            }
+            case "LOAN_APPLICATION_APPROVED" -> {
+                long approved = p.path("approvedPrincipalPoisha").asLong(-1);
+                if (approved <= 0) {
+                    return recordDomainConflict(event, actorUserId, "INVALID_APPROVED_PRINCIPAL", "Approved principal must be positive");
+                }
+                inserted = jdbc.update("""
+                    UPDATE server_loan_applications SET status='APPROVED',approved_principal_paisa=?
+                    WHERE organization_id=? AND id=? AND status='SUBMITTED'
+                    """, approved, event.organizationId(), uuidField(p,"applicationId"));
+            }
+            case "LOAN_APPLICATION_REJECTED" -> {
+                inserted = jdbc.update("""
+                    UPDATE server_loan_applications SET status='REJECTED'
+                    WHERE organization_id=? AND id=? AND status='SUBMITTED'
+                    """, event.organizationId(), uuidField(p,"applicationId"));
+            }
+            case "ACCOUNT_HEAD_CREATED" -> {
+                inserted = jdbc.update("""
+                    INSERT INTO server_account_heads
+                      (organization_id,id,code,name_bn,name_en,account_class,normal_side,is_cash_or_bank)
+                    VALUES (?,?,?,?,?,?,?,?)
+                    ON CONFLICT DO NOTHING
+                    """, event.organizationId(), id, p.path("code").asText(), p.path("nameBn").asText(),
+                    optionalText(p,"nameEn"), p.path("accountClass").asText(),
+                    p.path("normalSide").asText(), p.path("isCashOrBank").asBoolean(false));
+            }
+            default -> { return null; }
+        }
+        if (inserted != 1) {
+            return recordDomainConflict(event, actorUserId, "MASTER_DATA_DUPLICATE_OR_DEPENDENCY_MISSING",
+                "Master data already exists or a required parent record has not synchronized");
+        }
+        jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+            event.organizationId(), event.eventId());
+        return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Master data accepted and applied");
+    }
+
+    private String optionalText(com.fasterxml.jackson.databind.JsonNode payload, String field) {
+        var value = payload.get(field);
+        return value == null || value.isNull() ? null : value.asText();
+    }
+
+    private UUID uuidField(com.fasterxml.jackson.databind.JsonNode payload, String field) {
+        try { return UUID.fromString(payload.path(field).asText()); }
+        catch (Exception ex) { throw new IllegalArgumentException("Invalid UUID field: " + field, ex); }
+    }
+
+    private UUID optionalUuidField(com.fasterxml.jackson.databind.JsonNode payload, String field) {
+        String value = payload.path(field).asText("");
+        return value.isBlank() ? null : UUID.fromString(value);
+    }
+
+    private SyncBatchResponse.EventResult recordDomainConflict(
+        SyncEventRequest event, UUID actorUserId, String code, String message
+    ) {
+        jdbc.update("UPDATE sync_events SET processing_status='CONFLICT' WHERE organization_id=? AND event_id=?",
+            event.organizationId(), event.eventId());
+        jdbc.update("""
+            INSERT INTO sync_conflicts
+              (organization_id,event_id,branch_id,conflict_code,client_payload_hash)
+            SELECT organization_id,event_id,branch_id,?,payload_sha256
+            FROM sync_events WHERE organization_id=? AND event_id=?
+            ON CONFLICT (organization_id,event_id,conflict_code) WHERE status='OPEN' DO NOTHING
+            """, code, event.organizationId(), event.eventId());
+        jdbc.update("""
+            INSERT INTO server_audit_logs
+              (organization_id,branch_id,actor_user_id,device_id,action,resource_type,resource_id,correlation_id,details)
+            VALUES (?,?,?,?,'MASTER_DATA_CONFLICT',?,?,?,?::jsonb)
+            """, event.organizationId(), event.branchId(), actorUserId, event.deviceId(),
+            event.aggregateType(), event.aggregateId(), event.eventId(), writeJson(Map.of("code", code, "message", message)));
+        return new SyncBatchResponse.EventResult(event.eventId(), "CONFLICT", message);
     }
 
     private SyncBatchResponse.EventResult applyBranchTransfer(SyncEventRequest event, UUID actorUserId) {
