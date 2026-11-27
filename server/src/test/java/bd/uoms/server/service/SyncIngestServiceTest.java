@@ -61,13 +61,13 @@ class SyncIngestServiceTest {
         when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(
             java.util.Map.of("member_id", member, "product_id", product, "branch_id", branch,
                 "approved_principal_paisa", 10000L, "status", "APPROVED"));
-        var schedule = new ObjectMapper().createArrayNode()
-            .addObject().put("id", UUID.randomUUID().toString()).put("installmentNumber", 1)
-                .put("dueAtEpochMs", 1769904000000L).put("dueAmountPoisha", 5500L)
-                .put("principalDuePoisha", 5000L).put("interestDuePoisha", 500L)
-            .parent().addObject().put("id", UUID.randomUUID().toString()).put("installmentNumber", 2)
-                .put("dueAtEpochMs", 1770508800000L).put("dueAmountPoisha", 5500L)
-                .put("principalDuePoisha", 5000L).put("interestDuePoisha", 500L);
+        var schedule = new ObjectMapper().createArrayNode();
+        schedule.addObject().put("id", UUID.randomUUID().toString()).put("installmentNumber", 1)
+            .put("dueAtEpochMs", 1769904000000L).put("dueAmountPoisha", 5500L)
+            .put("principalDuePoisha", 5000L).put("interestDuePoisha", 500L);
+        schedule.addObject().put("id", UUID.randomUUID().toString()).put("installmentNumber", 2)
+            .put("dueAtEpochMs", 1770508800000L).put("dueAmountPoisha", 5500L)
+            .put("principalDuePoisha", 5000L).put("interestDuePoisha", 500L);
         var payload = new ObjectMapper().createObjectNode()
             .put("loanId", loanId.toString())
             .put("applicationId", applicationId.toString())
