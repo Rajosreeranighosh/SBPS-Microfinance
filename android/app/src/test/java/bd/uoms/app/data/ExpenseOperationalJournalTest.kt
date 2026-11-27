@@ -97,9 +97,11 @@ class ExpenseOperationalJournalTest {
     @Test
     fun interBranchTransferPostsOppositeBalancedBranchJournals() = runBlocking {
         createAccount("cash-exp", "1000", "ASSET", cash = true)
-        createAccount("clearing-exp", "1200", "ASSET")
+        createAccount("receivable-exp", "1200", "ASSET")
+        createAccount("payable-exp", "2200", "LIABILITY")
         map("CASH_OR_BANK", "cash-exp")
-        map("INTER_BRANCH_CLEARING", "clearing-exp")
+        map("INTER_BRANCH_RECEIVABLE", "receivable-exp")
+        map("INTER_BRANCH_PAYABLE", "payable-exp")
 
         val transferId = "transfer-exp-1"
         val source = BranchCashMovementEntity(
@@ -127,14 +129,15 @@ class ExpenseOperationalJournalTest {
         assertEquals(25000L, outLines.sumOf { it.creditPoisha })
         assertEquals(25000L, inLines.sumOf { it.debitPoisha })
         assertEquals(25000L, inLines.sumOf { it.creditPoisha })
-        assertEquals(25000L, outLines.single { it.accountHeadId == "clearing-exp" }.debitPoisha)
-        assertEquals(25000L, inLines.single { it.accountHeadId == "clearing-exp" }.creditPoisha)
+        assertEquals(25000L, outLines.single { it.accountHeadId == "receivable-exp" }.debitPoisha)
+        assertEquals(25000L, inLines.single { it.accountHeadId == "payable-exp" }.creditPoisha)
     }
 
     @Test
     fun interBranchTransferWithPartialMappingsRollsBackBothBranches() = runBlocking {
         createAccount("cash-exp", "1000", "ASSET", cash = true)
-        createAccount("clearing-exp", "1200", "ASSET")
+        createAccount("receivable-exp", "1200", "ASSET")
+        createAccount("payable-exp", "2200", "LIABILITY")
         map("CASH_OR_BANK", "cash-exp")
         val transferId = "transfer-exp-2"
         val source = BranchCashMovementEntity(
