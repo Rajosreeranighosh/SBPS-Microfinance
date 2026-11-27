@@ -194,6 +194,21 @@ class LoanRepaymentTransactionTest {
     }
 
     @Test
+    fun mismatchedOutboxScopeIsRejectedWithoutChangingBalances() = runBlocking {
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                dao.postAllocatedRepayment(
+                    repayment(), listOf(allocation()), false,
+                    event().copy(organizationId = "other-org")
+                )
+            }
+        }
+        assertEquals(1_000L, dao.loanById("loan-1")!!.outstandingPoisha)
+        assertEquals(0, dao.observeRepayments("loan-1").first().size)
+        assertEquals(0, database.outboxDao().pending().size)
+    }
+
+    @Test
     fun loanMemberScopeMismatchIsRejectedWithoutChangingBalances() = runBlocking {
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking {
