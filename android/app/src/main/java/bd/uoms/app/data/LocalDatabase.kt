@@ -412,6 +412,11 @@ data class LoanInstallmentEntity(
     val dueAtEpochMs: Long,
     val dueAmountPoisha: Long,
     val paidAmountPoisha: Long = 0,
+    // Null on rows created before schema v5: historical component split is unknown.
+    val principalDuePoisha: Long? = null,
+    val interestDuePoisha: Long? = null,
+    val principalPaidPoisha: Long? = null,
+    val interestPaidPoisha: Long? = null,
     val status: String = "DUE"
 )
 
@@ -574,7 +579,7 @@ interface LoanDao {
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, OutboxEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -643,6 +648,17 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Existing rows remain NULL because their historical principal/interest
+                // composition cannot be reconstructed from aggregate due/paid amounts.
+                db.execSQL("ALTER TABLE loan_installments ADD COLUMN principalDuePoisha INTEGER")
+                db.execSQL("ALTER TABLE loan_installments ADD COLUMN interestDuePoisha INTEGER")
+                db.execSQL("ALTER TABLE loan_installments ADD COLUMN principalPaidPoisha INTEGER")
+                db.execSQL("ALTER TABLE loan_installments ADD COLUMN interestPaidPoisha INTEGER")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -651,7 +667,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
             }
     }
 }
