@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import bd.uoms.app.data.LocalDatabase
 import bd.uoms.app.data.OutboxEntity
+import bd.uoms.app.data.SyncInboxEntity
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -24,7 +25,14 @@ class OutboxSyncWorker(
         val credentials = SyncCredentialsStore(applicationContext).load() ?: return Result.success()
         val dao = LocalDatabase.get(applicationContext).outboxDao()
         val pending = dao.pending(BATCH_LIMIT)
-        if (pending.isEmpty()) return Result.success()
+        if (pending.isEmpty()) {
+            return try {
+                pullChanges(credentials)
+                Result.success()
+            } catch (_: Exception) {
+                Result.retry()
+            }
+        }
         val validEvents = pending.filter { event ->
             val valid = runCatching {
                 UUID.fromString(event.id)
@@ -64,7 +72,14 @@ class OutboxSyncWorker(
                     }
                 }
             }
-            if (retryable) Result.retry() else Result.success()
+            if (retryable) Result.retry() else {
+                try {
+                    pullChanges(credentials)
+                    Result.success()
+                } catch (_: Exception) {
+                    Result.retry()
+                }
+            }
         } catch (exception: SyncAuthenticationException) {
             validEvents.forEach { dao.markAuthRequired(it.id, exception.message ?: "Authentication required") }
             Result.success()
@@ -77,6 +92,60 @@ class OutboxSyncWorker(
         } catch (exception: Exception) {
             validEvents.forEach { dao.recordFailure(it.id, "Sync attempt failed: ${exception.javaClass.simpleName}") }
             Result.retry()
+        }
+    }
+
+    private suspend fun pullChanges(credentials: SyncCredentials) {
+        val inboxDao = LocalDatabase.get(applicationContext).syncInboxDao()
+        var cursor = inboxDao.cursor(credentials.branchId) ?: 0L
+        repeat(MAX_PULL_PAGES_PER_RUN) {
+            val page = getChanges(credentials, cursor)
+            val changes = page.getJSONArray("changes")
+            val inboxEvents = (0 until changes.length()).map { index ->
+                val item = changes.getJSONObject(index)
+                val branchId = item.getString("branchId")
+                SyncInboxEntity(
+                    eventId = item.getString("eventId"),
+                    branchId = branchId,
+                    serverSequence = item.getLong("serverSequence"),
+                    aggregateType = item.getString("aggregateType"),
+                    aggregateId = item.getString("aggregateId"),
+                    eventType = item.getString("eventType"),
+                    schemaVersion = item.getInt("schemaVersion"),
+                    occurredAt = item.getString("occurredAt"),
+                    processingStatus = item.getString("processingStatus"),
+                    payloadJson = item.getJSONObject("payload").toString()
+                )
+            }
+            val nextCursor = page.getLong("nextCursor")
+            require(nextCursor >= cursor) { "Server returned a backwards synchronization cursor" }
+            inboxDao.storePage(credentials.branchId, inboxEvents, nextCursor)
+            cursor = nextCursor
+            if (!page.optBoolean("hasMore", false)) return
+        }
+    }
+
+    private fun getChanges(credentials: SyncCredentials, afterSequence: Long): JSONObject {
+        val url = URL(
+            "${credentials.baseUrl}/api/v1/sync/changes?branchId=${credentials.branchId}&afterSequence=$afterSequence&limit=$PULL_PAGE_SIZE"
+        )
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            setRequestProperty("Authorization", "Bearer ${credentials.accessToken}")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 401 || code == 403) throw SyncAuthenticationException("Download authentication/branch permission required (HTTP $code)")
+            if (code == 408 || code == 429 || code >= 500) throw IOException("Temporary download response (HTTP $code)")
+            if (code !in 200..299) throw SyncPermanentException("Download rejected (HTTP $code)")
+            return JSONObject(responseText)
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -141,5 +210,7 @@ class OutboxSyncWorker(
 
     companion object {
         private const val BATCH_LIMIT = 50
+        private const val PULL_PAGE_SIZE = 100
+        private const val MAX_PULL_PAGES_PER_RUN = 5
     }
 }
