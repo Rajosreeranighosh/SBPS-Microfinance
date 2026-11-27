@@ -52,7 +52,8 @@ class RepaymentAllocationPlannerTest {
         val plan = RepaymentAllocationPlanner.plan(
             1_500, 150,
             listOf(item("future", 2, 200), item("older", 1, 100)),
-            RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL)
+            RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL),
+                allowAdvancePayment = false
         )
         assertEquals(listOf("older"), plan.allocations.map { it.installmentId })
         assertEquals(1_000L, plan.allocatedPoisha)
@@ -74,7 +75,8 @@ class RepaymentAllocationPlannerTest {
     @Test fun partiallyPaidInstallmentUsesOnlyRemainingComponentBalances() {
         val plan = RepaymentAllocationPlanner.plan(
             350, 100, listOf(item(principalPaid = 100, interestPaid = 50)),
-            RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL)
+            RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL),
+                allowAdvancePayment = false
         )
         assertEquals(350L, plan.allocatedPoisha)
         assertEquals(350L, plan.allocations.single().totalPoisha)
@@ -86,7 +88,8 @@ class RepaymentAllocationPlannerTest {
         assertThrows(IllegalStateException::class.java) {
             RepaymentAllocationPlanner.plan(
                 100, 100, listOf(item(principalDue = null)),
-                RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL)
+                RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL),
+                allowAdvancePayment = false
             )
         }
     }
@@ -95,7 +98,8 @@ class RepaymentAllocationPlannerTest {
         assertThrows(IllegalArgumentException::class.java) {
             RepaymentAllocationPlanner.plan(
                 100, 100, listOf(item(principalPaid = 701)),
-                RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL)
+                RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL),
+                allowAdvancePayment = false
             )
         }
     }
