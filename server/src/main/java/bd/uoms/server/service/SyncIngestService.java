@@ -280,7 +280,8 @@ public class SyncIngestService {
     ) {
         if (amount != principal + interest) throw new IllegalArgumentException("Repayment journal is unbalanced");
         UUID cash = ensureSystemAccount(event.organizationId(), branchId, "CASH_ON_HAND");
-        UUID loanPrincipal = ensureSystemAccount(event.organizationId(), branchId, "LOAN_PRINCIPAL_RECEIVABLE");
+        UUID loanPrincipal = principal > 0
+            ? ensureSystemAccount(event.organizationId(), branchId, "LOAN_PRINCIPAL_RECEIVABLE") : null;
         UUID interestIncome = interest > 0
             ? ensureSystemAccount(event.organizationId(), branchId, "LOAN_INTEREST_INCOME") : null;
         UUID journalId = jdbc.queryForObject("""
@@ -292,9 +293,15 @@ public class SyncIngestService {
         jdbc.update("""
             INSERT INTO server_journal_lines
               (organization_id,journal_entry_id,account_id,debit_paisa,credit_paisa)
-            VALUES (?,?,?, ?,0),(?,?,?,0,?)
-            """, event.organizationId(), journalId, cash, amount,
-            event.organizationId(), journalId, loanPrincipal, principal);
+            VALUES (?,?,?, ?,0)
+            """, event.organizationId(), journalId, cash, amount);
+        if (principal > 0) {
+            jdbc.update("""
+                INSERT INTO server_journal_lines
+                  (organization_id,journal_entry_id,account_id,debit_paisa,credit_paisa)
+                VALUES (?,?,?,0,?)
+                """, event.organizationId(), journalId, loanPrincipal, principal);
+        }
         if (interest > 0) {
             jdbc.update("""
                 INSERT INTO server_journal_lines
