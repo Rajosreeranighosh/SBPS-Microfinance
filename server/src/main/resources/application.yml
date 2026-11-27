@@ -1,0 +1,25 @@
+server:
+  port: ${SERVER_PORT:8080}
+spring:
+  application:
+    name: uoms-sync-server
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/uoms}
+    username: ${DATABASE_USER:uoms}
+    password: ${DATABASE_PASSWORD:change-me}
+    hikari:
+      maximum-pool-size: 10
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${JWT_ISSUER_URI:https://identity.example.invalid/}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
