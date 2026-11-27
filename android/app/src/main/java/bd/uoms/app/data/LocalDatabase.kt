@@ -39,6 +39,93 @@ data class MemberEntity(
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 )
 
+
+@Entity(
+    tableName = "member_kyc_profiles",
+    indices = [Index(value = ["organizationId", "memberId"], unique = true)]
+)
+data class MemberKycProfileEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val memberId: String,
+    val fatherOrSpouseName: String?,
+    val motherName: String?,
+    val dateOfBirth: String?,
+    val gender: String?,
+    val maritalStatus: String?,
+    val occupation: String?,
+    val monthlyIncomePoisha: Long?,
+    val educationLevel: String?,
+    val nationality: String?,
+    val birthRegistrationNumber: String?,
+    val maskedNationalId: String?,
+    val encryptedNationalId: String?,
+    val presentAddress: String?,
+    val permanentAddress: String?,
+    val emergencyContactName: String?,
+    val emergencyContactPhone: String?,
+    val kycStatus: String = "PENDING",
+    val verificationNotes: String?,
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "member_nominees",
+    indices = [Index(value = ["organizationId", "memberId"])]
+)
+data class MemberNomineeEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val memberId: String,
+    val fullName: String,
+    val relationship: String,
+    val phone: String?,
+    val dateOfBirth: String?,
+    val nationalIdMasked: String?,
+    val address: String?,
+    val sharePercent: Int,
+    val isPrimary: Boolean = false,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "member_kyc_documents",
+    indices = [Index(value = ["organizationId", "memberId", "documentType"])]
+)
+data class MemberKycDocumentEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val memberId: String,
+    val documentType: String,
+    val documentNumberMasked: String?,
+    val localUri: String?,
+    val contentSha256: String?,
+    val verificationStatus: String = "PENDING",
+    val verifiedByUserId: String?,
+    val verifiedAtEpochMs: Long?,
+    val notes: String?,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "member_kyc_audit",
+    indices = [Index(value = ["organizationId", "memberId", "occurredAtEpochMs"])]
+)
+data class MemberKycAuditEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val organizationId: String,
+    val branchId: String,
+    val memberId: String,
+    val action: String,
+    val actorUserId: String?,
+    val details: String?,
+    val occurredAtEpochMs: Long = System.currentTimeMillis()
+)
+
 @Entity(
     tableName = "centers",
     indices = [Index(value = ["organizationId", "branchId", "code"], unique = true)]
@@ -135,6 +222,67 @@ interface MemberDao {
         check(setGroup(memberId, organizationId, groupId, System.currentTimeMillis()) == 1) {
             "Member not found in this organization"
         }
+        insertOutbox(event)
+    }
+}
+
+
+@Dao
+interface MemberKycDao {
+    @Query("SELECT * FROM member_kyc_profiles WHERE organizationId = :organizationId AND memberId = :memberId LIMIT 1")
+    fun observeProfile(organizationId: String, memberId: String): Flow<MemberKycProfileEntity?>
+
+    @Query("SELECT * FROM member_kyc_profiles WHERE organizationId = :organizationId AND branchId = :branchId ORDER BY updatedAtEpochMs DESC")
+    fun observeProfiles(organizationId: String, branchId: String): Flow<List<MemberKycProfileEntity>>
+
+    @Query("SELECT * FROM member_nominees WHERE organizationId = :organizationId AND memberId = :memberId ORDER BY isPrimary DESC, fullName")
+    fun observeNominees(organizationId: String, memberId: String): Flow<List<MemberNomineeEntity>>
+
+    @Query("SELECT * FROM member_kyc_documents WHERE organizationId = :organizationId AND memberId = :memberId ORDER BY createdAtEpochMs DESC")
+    fun observeDocuments(organizationId: String, memberId: String): Flow<List<MemberKycDocumentEntity>>
+
+    @Query("SELECT * FROM member_kyc_audit WHERE organizationId = :organizationId AND memberId = :memberId ORDER BY occurredAtEpochMs DESC")
+    fun observeAudit(organizationId: String, memberId: String): Flow<List<MemberKycAuditEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfile(profile: MemberKycProfileEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNominee(nominee: MemberNomineeEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertDocument(document: MemberKycDocumentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAudit(audit: MemberKycAuditEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutbox(event: OutboxEntity)
+
+    @Transaction
+    suspend fun saveProfile(profile: MemberKycProfileEntity, audit: MemberKycAuditEntity, event: OutboxEntity) {
+        require(profile.memberId.isNotBlank() && profile.organizationId.isNotBlank())
+        require(profile.monthlyIncomePoisha == null || profile.monthlyIncomePoisha >= 0L)
+        require(profile.kycStatus in setOf("PENDING", "SUBMITTED", "VERIFIED", "REJECTED"))
+        upsertProfile(profile)
+        insertAudit(audit)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun addNominee(nominee: MemberNomineeEntity, audit: MemberKycAuditEntity, event: OutboxEntity) {
+        require(nominee.fullName.isNotBlank() && nominee.relationship.isNotBlank())
+        require(nominee.sharePercent in 1..100)
+        insertNominee(nominee)
+        insertAudit(audit)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun addDocument(document: MemberKycDocumentEntity, audit: MemberKycAuditEntity, event: OutboxEntity) {
+        require(document.documentType.isNotBlank())
+        insertDocument(document)
+        insertAudit(audit)
         insertOutbox(event)
     }
 }
@@ -1567,14 +1715,15 @@ interface GeneralLedgerDao {
 
 @Database(
     entities = [
-        MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
+        MemberEntity::class, MemberKycProfileEntity::class, MemberNomineeEntity::class, MemberKycDocumentEntity::class, MemberKycAuditEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, BranchCashTransferEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
     abstract fun memberDao(): MemberDao
+    abstract fun memberKycDao(): MemberKycDao
     abstract fun centerDao(): CenterDao
     abstract fun fieldOfficerDao(): FieldOfficerDao
     abstract fun memberGroupDao(): MemberGroupDao
@@ -1770,6 +1919,20 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS member_kyc_profiles (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, memberId TEXT NOT NULL, fatherOrSpouseName TEXT, motherName TEXT, dateOfBirth TEXT, gender TEXT, maritalStatus TEXT, occupation TEXT, monthlyIncomePoisha INTEGER, educationLevel TEXT, nationality TEXT, birthRegistrationNumber TEXT, maskedNationalId TEXT, encryptedNationalId TEXT, presentAddress TEXT, permanentAddress TEXT, emergencyContactName TEXT, emergencyContactPhone TEXT, kycStatus TEXT NOT NULL, verificationNotes TEXT, createdAtEpochMs INTEGER NOT NULL, updatedAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_member_kyc_profiles_organizationId_memberId ON member_kyc_profiles(organizationId, memberId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS member_nominees (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, memberId TEXT NOT NULL, fullName TEXT NOT NULL, relationship TEXT NOT NULL, phone TEXT, dateOfBirth TEXT, nationalIdMasked TEXT, address TEXT, sharePercent INTEGER NOT NULL, isPrimary INTEGER NOT NULL, createdAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_member_nominees_organizationId_memberId ON member_nominees(organizationId, memberId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS member_kyc_documents (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, memberId TEXT NOT NULL, documentType TEXT NOT NULL, documentNumberMasked TEXT, localUri TEXT, contentSha256 TEXT, verificationStatus TEXT NOT NULL, verifiedByUserId TEXT, verifiedAtEpochMs INTEGER, notes TEXT, createdAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_member_kyc_documents_organizationId_memberId_documentType ON member_kyc_documents(organizationId, memberId, documentType)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS member_kyc_audit (id TEXT NOT NULL PRIMARY KEY, organizationId TEXT NOT NULL, branchId TEXT NOT NULL, memberId TEXT NOT NULL, action TEXT NOT NULL, actorUserId TEXT, details TEXT, occurredAtEpochMs INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_member_kyc_audit_organizationId_memberId_occurredAtEpochMs ON member_kyc_audit(organizationId, memberId, occurredAtEpochMs)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -1778,7 +1941,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16).build().also { INSTANCE = it }
             }
     }
 }
