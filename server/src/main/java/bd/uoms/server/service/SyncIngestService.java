@@ -148,7 +148,7 @@ public class SyncIngestService {
             memberId = UUID.fromString(p.path("memberId").asText());
             amount = p.path("amountPoisha").asLong(-1);
             idempotencyKey = p.path("idempotencyKey").asText("");
-            if (amount <= 0 || idempotencyKey.isBlank() || !transactionId.equals(event.aggregateId())) {
+            if (amount <= 0 || idempotencyKey.isBlank() || !accountId.equals(event.aggregateId())) {
                 throw new IllegalArgumentException();
             }
         } catch (Exception ex) {
