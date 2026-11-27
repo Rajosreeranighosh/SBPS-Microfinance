@@ -41,7 +41,7 @@ The server must enforce organization isolation on every query and write, branch-
 3. Server responds per event: accepted/applied, duplicate, retryable or conflict.
 4. Mark only acknowledged/duplicate rows synced. Keep retryable rows pending with exponential backoff and jitter.
 5. Persist conflict responses for operator review; never discard or auto-rewrite payloads.
-6. Download server changes using a cursor; apply each page and advance the cursor in one local database transaction.
+6. Download server changes using a branch cursor into the durable Room inbox; store each page and advance the cursor in one local database transaction. Domain-specific merge/application remains a separate step.
 7. On reinstall/device replacement, re-enroll the device and perform a server snapshot plus cursor-based catch-up. Never restore another device's credentials.
 
 ## Branch transfer synchronization
@@ -50,13 +50,20 @@ A transfer has one UUID across devices and one canonical server lifecycle: PENDI
 ## Server audit and financial integrity
 Persist actor, device, organization, branch, event ID, action, resource, server timestamp and correlation ID. Audit records are append-only. Validate amount > 0, organization/branch ownership, receipt uniqueness, balanced journal debits/credits, allowed account classes and transfer source/destination consistency before applying financial events. Alert on hash mismatch, duplicate business idempotency key with changed content, negative/invalid balances, missing transfer counterpart and unbalanced journal batches.
 
+## Current API and client implementation
+- Android uses WorkManager for network-constrained upload and cursor download, HTTPS-only endpoint configuration, Android Keystore AES-GCM credential encryption, bounded batches, stable event IDs and persistent per-event status.
+- Server exposes authenticated bootstrap, event ingest and branch-scoped cursor download endpoints. Read and write scopes are separate.
+- Android Room v20 stores downloaded server events in an inbox and persists a cursor per branch. The inbox is durable staging; it does not yet merge every aggregate into the business tables.
+- Server transfer handler enforces source-only initiation/cancellation and destination-only receipt. Missing or premature counterpart events become auditable conflicts.
+- Most other event families are currently stored but not yet applied to a server financial ledger. The UI therefore distinguishes uploaded from server-applied events.
+
 ## Initial database foundation
 `database/migrations/V001__offline_sync_foundation.sql` defines organization/branch/user membership, device enrollment, idempotent event storage, conflict records, immutable audit records, canonical branch-transfer lifecycle and financial integrity-check results. This is a schema foundation, not a deployed server or a completed authentication system.
 
 ## Delivery sequence
 1. PostgreSQL schema and API contract (initial foundation).
-2. Spring Boot API: device enrollment, JWT resource server, organization/branch bootstrap, batch event ingest and cursor download.
-3. Android HTTP client + WorkManager worker, durable backoff, acknowledgements and conflict inbox.
+2. Spring Boot API: JWT resource server, organization/branch bootstrap, batch event ingest and cursor download. Device enrollment and token issuance still require an external identity-provider/admin provisioning flow.
+3. Android HTTP client + WorkManager worker, durable backoff, acknowledgements, credential recovery and durable download inbox.
 4. Server-side domain handlers for repayments, savings, cash movements, journals and transfers.
 5. Cross-device integration tests, migration/restore tests, threat model, penetration testing and operational monitoring.
 
