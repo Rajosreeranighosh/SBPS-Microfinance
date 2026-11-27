@@ -382,4 +382,25 @@ class LoanRepaymentTransactionTest {
         assertEquals(emptyList<OutboxEntity>(), database.outboxDao().pending().first())
     }
 
+    @Test
+    fun identicalCashMovementRetryDoesNotInsertDuplicate() = runBlocking {
+        val movement = BranchCashMovementEntity(
+            id = "cash-retry-1", organizationId = "org-1", branchId = "branch-1",
+            movementType = "BANK_DEPOSIT", amountPoisha = 25_000,
+            description = "Daily bank deposit", counterparty = "Bank", referenceNumber = "DEP-1",
+            idempotencyKey = "cash-retry-key", occurredAtEpochMs = 200L
+        )
+        val event = OutboxEntity(
+            id = "cash-retry-event", organizationId = "org-1",
+            aggregateType = "BRANCH_CASH_MOVEMENT", aggregateId = movement.id,
+            eventType = "CASH_MOVEMENT_POSTED", payloadJson = "{}"
+        )
+        dao.postCashMovement(movement, event)
+        dao.postCashMovement(movement, event)
+        assertEquals(1, database.openHelper.readableDatabase.query(
+            "SELECT COUNT(*) FROM branch_cash_movements WHERE idempotencyKey = 'cash-retry-key'"
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+        assertEquals(1, database.outboxDao().pending().first().size)
+    }
+
 }
