@@ -1,0 +1,207 @@
+package bd.uoms.app.data
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class LoanRepaymentTransactionTest {
+    private lateinit var database: LocalDatabase
+    private lateinit var dao: LoanDao
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, LocalDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        dao = database.loanDao()
+        runBlocking {
+            dao.insertLoan(loan())
+            dao.insertInstallments(listOf(installment()))
+        }
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private fun loan(
+        organizationId: String = "org-1",
+        branchId: String = "branch-1",
+        memberId: String = "member-1",
+        principal: Long = 1_000
+    ) = LoanEntity(
+        id = "loan-1",
+        organizationId = organizationId,
+        branchId = branchId,
+        memberId = memberId,
+        productId = "product-1",
+        applicationId = "application-1",
+        loanNumber = "L-001",
+        principalPoisha = principal,
+        outstandingPoisha = principal,
+        installmentAmountPoisha = 1_100,
+        termMonths = 1
+    )
+
+    private fun installment(
+        id: String = "installment-1",
+        organizationId: String = "org-1",
+        branchId: String = "branch-1",
+        loanId: String = "loan-1",
+        principalDue: Long = 1_000,
+        interestDue: Long = 100
+    ) = LoanInstallmentEntity(
+        id = id,
+        organizationId = organizationId,
+        branchId = branchId,
+        loanId = loanId,
+        installmentNumber = 1,
+        dueAtEpochMs = 100,
+        dueAmountPoisha = principalDue + interestDue,
+        paidAmountPoisha = 0,
+        principalDuePoisha = principalDue,
+        interestDuePoisha = interestDue,
+        principalPaidPoisha = 0,
+        interestPaidPoisha = 0
+    )
+
+    private fun repayment(
+        id: String = "repayment-1",
+        amount: Long = 1_100,
+        key: String = "retry-key",
+        organizationId: String = "org-1",
+        branchId: String = "branch-1",
+        memberId: String = "member-1"
+    ) = LoanRepaymentEntity(
+        id = id,
+        organizationId = organizationId,
+        branchId = branchId,
+        loanId = "loan-1",
+        memberId = memberId,
+        amountPoisha = amount,
+        outstandingAfterPoisha = 0,
+        idempotencyKey = key,
+        occurredAtEpochMs = 100
+    )
+
+    private fun allocation(
+        repaymentId: String = "repayment-1",
+        installmentId: String = "installment-1",
+        principal: Long = 1_000,
+        interest: Long = 100,
+        organizationId: String = "org-1",
+        branchId: String = "branch-1",
+        loanId: String = "loan-1"
+    ) = LoanRepaymentAllocationEntity(
+        organizationId = organizationId,
+        branchId = branchId,
+        repaymentId = repaymentId,
+        loanId = loanId,
+        installmentId = installmentId,
+        installmentNumber = 1,
+        principalPoisha = principal,
+        interestPoisha = interest
+    )
+
+    private fun event(
+        id: String = "event-1",
+        repaymentId: String = "repayment-1"
+    ) = OutboxEntity(
+        id = id,
+        organizationId = "org-1",
+        aggregateType = "LOAN_REPAYMENT",
+        aggregateId = repaymentId,
+        eventType = "REPAYMENT_POSTED",
+        payloadJson = "{}"
+    )
+
+    @Test
+    fun successfulFullRepaymentClosesLoanAndPersistsLedgerRows() = runBlocking {
+        dao.postAllocatedRepayment(
+            repayment(), listOf(allocation()), allowAdvancePayment = false, event()
+        )
+
+        assertEquals(0L, dao.loanById("loan-1")!!.outstandingPoisha)
+        assertEquals("CLOSED", dao.loanById("loan-1")!!.status)
+        assertEquals("PAID", dao.installmentByScopedId(
+            "installment-1", "org-1", "branch-1", "loan-1"
+        )!!.status)
+        assertEquals(1, dao.observeRepayments("loan-1").let { flow ->
+            kotlinx.coroutines.flow.first(flow).size
+        })
+        assertEquals(1, dao.allocationsForRepayment("repayment-1").size)
+        assertEquals(1, database.outboxDao().pending().size)
+    }
+
+    @Test
+    fun identicalIdempotencyRetryDoesNotPostTwice() = runBlocking {
+        dao.postAllocatedRepayment(repayment(), listOf(allocation()), false, event())
+        dao.postAllocatedRepayment(
+            repayment(id = "retry-repayment-id"), listOf(allocation()), false,
+            event(id = "retry-event")
+        )
+
+        assertEquals(1, kotlinx.coroutines.flow.first(dao.observeRepayments("loan-1")).size)
+        assertEquals(1, dao.allocationsForRepayment("repayment-1").size)
+        assertEquals(0L, dao.loanById("loan-1")!!.outstandingPoisha)
+        assertEquals(1, database.outboxDao().pending().size)
+    }
+
+    @Test
+    fun idempotencyRetryWithDifferentAllocationIsRejected() = runBlocking {
+        dao.postAllocatedRepayment(repayment(), listOf(allocation()), false, event())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                dao.postAllocatedRepayment(
+                    repayment(id = "retry-repayment-id"),
+                    listOf(allocation(principal = 900, interest = 200)),
+                    false,
+                    event(id = "retry-event")
+                )
+            }
+        }
+        assertEquals(1, kotlinx.coroutines.flow.first(dao.observeRepayments("loan-1")).size)
+    }
+
+    @Test
+    fun outboxFailureRollsBackInstallmentLoanAndRepaymentWrites() = runBlocking {
+        database.outboxDao().enqueue(event())
+        assertThrows(Exception::class.java) {
+            runBlocking {
+                dao.postAllocatedRepayment(repayment(), listOf(allocation()), false, event())
+            }
+        }
+
+        assertEquals(1_000L, dao.loanById("loan-1")!!.outstandingPoisha)
+        assertEquals(0L, dao.installmentByScopedId(
+            "installment-1", "org-1", "branch-1", "loan-1"
+        )!!.paidAmountPoisha)
+        assertEquals(0, kotlinx.coroutines.flow.first(dao.observeRepayments("loan-1")).size)
+        assertEquals(0, dao.allocationsForRepayment("repayment-1").size)
+    }
+
+    @Test
+    fun loanMemberScopeMismatchIsRejectedWithoutChangingBalances() = runBlocking {
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                dao.postAllocatedRepayment(
+                    repayment(memberId = "other-member"), listOf(allocation()), false, event()
+                )
+            }
+        }
+        assertEquals(1_000L, dao.loanById("loan-1")!!.outstandingPoisha)
+        assertEquals(0, kotlinx.coroutines.flow.first(dao.observeRepayments("loan-1")).size)
+    }
+}
