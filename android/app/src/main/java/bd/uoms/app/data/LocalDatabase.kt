@@ -658,6 +658,7 @@ interface LoanDao {
             require(duplicate.loanId == repayment.loanId &&
                 duplicate.memberId == repayment.memberId &&
                 duplicate.branchId == repayment.branchId &&
+                duplicate.collectorOfficerId == repayment.collectorOfficerId &&
                 duplicate.amountPoisha == repayment.amountPoisha) {
                 "Idempotency key was already used for a different repayment"
             }
