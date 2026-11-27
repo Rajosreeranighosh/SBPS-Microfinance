@@ -42,6 +42,19 @@ public class SyncIngestService {
                 || !branchClaims.contains(event.branchId().toString())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Event organization, device or branch is outside token scope");
             }
+            Boolean membershipValid = jdbc.queryForObject("""
+                SELECT EXISTS (
+                  SELECT 1
+                  FROM registered_devices d
+                  JOIN user_branch_roles r
+                    ON r.organization_id=d.organization_id AND r.user_id=d.user_id
+                  WHERE d.id=? AND d.organization_id=? AND d.user_id=? AND d.status='ACTIVE'
+                    AND r.organization_id=? AND r.user_id=? AND r.branch_id=?
+                )
+                """, Boolean.class, claimDevice, claimOrg, claimUser, claimOrg, claimUser, event.branchId());
+            if (!Boolean.TRUE.equals(membershipValid)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Device is not active or user lacks branch membership");
+            }
             if (event.schemaVersion() != 1) {
                 results.add(new SyncBatchResponse.EventResult(event.eventId(), "REJECTED", "Unsupported schema version"));
                 continue;
@@ -103,6 +116,23 @@ public class SyncIngestService {
         } catch (JsonProcessingException | NoSuchAlgorithmException ex) {
             throw new IllegalStateException("Unable to hash sync event", ex);
         }
+    }
+
+    private Object canonicalNode(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node.isObject()) {
+            Map<String, Object> sorted = new TreeMap<>();
+            node.fields().forEachRemaining(entry -> sorted.put(entry.getKey(), canonicalNode(entry.getValue())));
+            return sorted;
+        }
+        if (node.isArray()) {
+            List<Object> values = new ArrayList<>();
+            node.forEach(value -> values.add(canonicalNode(value)));
+            return values;
+        }
+        if (node.isNull()) return null;
+        if (node.isBoolean()) return node.booleanValue();
+        if (node.isNumber()) return node.numberValue();
+        return node.asText();
     }
 
     private String writeJson(Object value) {
