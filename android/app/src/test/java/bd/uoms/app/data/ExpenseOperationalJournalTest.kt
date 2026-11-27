@@ -94,4 +94,68 @@ class ExpenseOperationalJournalTest {
         }
         assertEquals(null, ledger.findByIdempotency("org-exp", "operational:EXPENSE:expense-key-2"))
     }
+    @Test
+    fun interBranchTransferPostsOppositeBalancedBranchJournals() = runBlocking {
+        createAccount("cash-exp", "1000", "ASSET", cash = true)
+        createAccount("clearing-exp", "1200", "ASSET")
+        map("CASH_OR_BANK", "cash-exp")
+        map("INTER_BRANCH_CLEARING", "clearing-exp")
+
+        val transferId = "transfer-exp-1"
+        val source = BranchCashMovementEntity(
+            id = "transfer-out-1", organizationId = "org-exp", branchId = "branch-a",
+            movementType = "TRANSFER_OUT", amountPoisha = 25000,
+            description = "Branch cash transfer", counterparty = "branch-b",
+            referenceNumber = transferId, idempotencyKey = "$transferId:OUT", occurredAtEpochMs = 2000
+        )
+        val destination = source.copy(
+            id = "transfer-in-1", branchId = "branch-b", movementType = "TRANSFER_IN",
+            counterparty = "branch-a", idempotencyKey = "$transferId:IN"
+        )
+        val event = OutboxEntity(
+            organizationId = "org-exp", aggregateType = "BRANCH_CASH_TRANSFER",
+            aggregateId = transferId, eventType = "CASH_TRANSFER_POSTED", payloadJson = "{}"
+        )
+
+        dao.postCashTransfer(transferId, source, destination, event)
+
+        val out = ledger.findByIdempotency("org-exp", "operational:TRANSFER_OUT:$transferId")!!
+        val inEntry = ledger.findByIdempotency("org-exp", "operational:TRANSFER_IN:$transferId")!!
+        val outLines = ledger.linesForEntry(out.id)
+        val inLines = ledger.linesForEntry(inEntry.id)
+        assertEquals(25000L, outLines.sumOf { it.debitPoisha })
+        assertEquals(25000L, outLines.sumOf { it.creditPoisha })
+        assertEquals(25000L, inLines.sumOf { it.debitPoisha })
+        assertEquals(25000L, inLines.sumOf { it.creditPoisha })
+        assertEquals(25000L, outLines.single { it.accountHeadId == "clearing-exp" }.debitPoisha)
+        assertEquals(25000L, inLines.single { it.accountHeadId == "clearing-exp" }.creditPoisha)
+    }
+
+    @Test
+    fun interBranchTransferWithPartialMappingsRollsBackBothBranches() = runBlocking {
+        createAccount("cash-exp", "1000", "ASSET", cash = true)
+        createAccount("clearing-exp", "1200", "ASSET")
+        map("CASH_OR_BANK", "cash-exp")
+        val transferId = "transfer-exp-2"
+        val source = BranchCashMovementEntity(
+            id = "transfer-out-2", organizationId = "org-exp", branchId = "branch-a",
+            movementType = "TRANSFER_OUT", amountPoisha = 25000,
+            description = "Branch cash transfer", counterparty = "branch-b",
+            referenceNumber = transferId, idempotencyKey = "$transferId:OUT", occurredAtEpochMs = 3000
+        )
+        val destination = source.copy(
+            id = "transfer-in-2", branchId = "branch-b", movementType = "TRANSFER_IN",
+            counterparty = "branch-a", idempotencyKey = "$transferId:IN"
+        )
+        val event = OutboxEntity(
+            organizationId = "org-exp", aggregateType = "BRANCH_CASH_TRANSFER",
+            aggregateId = transferId, eventType = "CASH_TRANSFER_POSTED", payloadJson = "{}"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { dao.postCashTransfer(transferId, source, destination, event) }
+        }
+        assertEquals(null, ledger.findByIdempotency("org-exp", "operational:TRANSFER_OUT:$transferId"))
+        assertEquals(null, ledger.findByIdempotency("org-exp", "operational:TRANSFER_IN:$transferId"))
+    }
+
 }
