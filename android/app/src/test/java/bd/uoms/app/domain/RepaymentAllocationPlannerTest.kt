@@ -28,7 +28,8 @@ class RepaymentAllocationPlannerTest {
     @Test fun interestFirstAllocationSplitsCollection() {
         val plan = RepaymentAllocationPlanner.plan(
             500, 100, listOf(item()),
-            RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL)
+            RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL),
+            allowAdvancePayment = false
         )
         assertEquals(500L, plan.allocatedPoisha)
         assertEquals(0L, plan.unappliedPoisha)
@@ -39,7 +40,8 @@ class RepaymentAllocationPlannerTest {
     @Test fun principalFirstAllocationUsesExplicitAlternative() {
         val plan = RepaymentAllocationPlanner.plan(
             500, 100, listOf(item()),
-            RepaymentAllocationPolicy(RepaymentComponentOrder.PRINCIPAL_THEN_INTEREST)
+            RepaymentAllocationPolicy(RepaymentComponentOrder.PRINCIPAL_THEN_INTEREST),
+            allowAdvancePayment = false
         )
         assertEquals(500L, plan.allocatedPoisha)
         assertEquals(500L, plan.allocations.single().principalPoisha)
@@ -55,6 +57,18 @@ class RepaymentAllocationPlannerTest {
         assertEquals(listOf("older"), plan.allocations.map { it.installmentId })
         assertEquals(1_000L, plan.allocatedPoisha)
         assertEquals(500L, plan.unappliedPoisha)
+    }
+
+
+    @Test fun explicitlyAuthorizedAdvanceCanAllocateToFutureInstallment() {
+        val plan = RepaymentAllocationPlanner.plan(
+            1_000, 150, listOf(item("future", 2, 200)),
+            RepaymentAllocationPolicy(RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL),
+            allowAdvancePayment = true
+        )
+        assertEquals(1_000L, plan.allocatedPoisha)
+        assertEquals("future", plan.allocations.single().installmentId)
+        assertEquals(0L, plan.unappliedPoisha)
     }
 
     @Test fun partiallyPaidInstallmentUsesOnlyRemainingComponentBalances() {
