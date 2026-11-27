@@ -26,6 +26,12 @@ import bd.uoms.app.data.SavingsAccountEntity
 import bd.uoms.app.data.SavingsTransactionEntity
 import bd.uoms.app.data.LoanProductEntity
 import bd.uoms.app.data.LoanApplicationEntity
+import bd.uoms.app.data.LoanEntity
+import bd.uoms.app.domain.LoanDisbursementPlanBuilder
+import bd.uoms.app.domain.LoanDisbursementScheduleFactory
+import bd.uoms.app.domain.RepaymentInterval
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -816,12 +822,17 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
     var selectedProduct by remember { mutableStateOf<LoanProductEntity?>(null) }
     var selectedApplication by remember { mutableStateOf<LoanApplicationEntity?>(null) }
     var approvedAmount by remember { mutableStateOf("") }
+    var loanNumber by remember { mutableStateOf("") }
+    var firstDueDate by remember { mutableStateOf("") }
+    var periodCount by remember { mutableStateOf("12") }
+    var periodsPerYear by remember { mutableStateOf("12") }
     var menu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun clearForm() {
         code = ""; nameBn = ""; nameEn = ""; rate = "0"; term = "12"
         appNumber = ""; principal = ""; approvedAmount = ""
+        loanNumber = ""; firstDueDate = ""; periodCount = "12"; periodsPerYear = "12"
         selectedMember = null; selectedProduct = null; selectedApplication = null
         frequency = "WEEKLY"; method = "FLAT"; error = null; menu = false
     }
@@ -877,6 +888,18 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                                             dialog = "REVIEW"
                                         }) { Text(if (bengali) "পর্যালোচনা" else "Review") }
                                     }
+                                } else if (application.status == "APPROVED") {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                                        TextButton(onClick = {
+                                            selectedApplication = application
+                                            loanNumber = "LN-${System.currentTimeMillis()}"
+                                            val product = products.firstOrNull { it.id == application.productId }
+                                            periodCount = if (product?.repaymentFrequency == "WEEKLY") "52" else "12"
+                                            periodsPerYear = if (product?.repaymentFrequency == "WEEKLY") "52" else "12"
+                                            firstDueDate = LocalDate.now(ZoneId.of("Asia/Dhaka")).plusDays(7).toString()
+                                            dialog = "DISBURSE"
+                                        }) { Text(if (bengali) "ঋণ বিতরণ" else "Disburse") }
+                                    }
                                 }
                             }
                         }
@@ -892,6 +915,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
             title = { Text(when (dialog) {
                 "PRODUCT" -> if (bengali) "নতুন ঋণ পণ্য" else "New loan product"
                 "APPLICATION" -> if (bengali) "ঋণের আবেদন" else "New loan application"
+                "DISBURSE" -> if (bengali) "ঋণ বিতরণ পরিকল্পনা" else "Loan disbursement plan"
                 else -> if (bengali) "আবেদন পর্যালোচনা" else "Review application"
             }) },
             text = {
@@ -933,6 +957,17 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                             OutlinedTextField(value = principal, onValueChange = { principal = it }, label = { Text(if (bengali) "আবেদিত টাকা (BDT) *" else "Requested amount (BDT) *") }, singleLine = true)
                             Text(if (bengali) "পণ্যের নির্ধারিত মেয়াদ প্রয়োগ হবে।" else "The selected product's configured term will be used.")
                         }
+                        "DISBURSE" -> {
+                            val app = selectedApplication
+                            val product = products.firstOrNull { it.id == app?.productId }
+                            Text("${app?.applicationNumber.orEmpty()} • ${product?.nameBn.orEmpty()}")
+                            Text(if (bengali) "অনুমোদিত মূলধন: ৳ ${"%.2f".format((app?.approvedPrincipalPoisha ?: 0L) / 100.0)}" else "Approved principal: BDT ${"%.2f".format((app?.approvedPrincipalPoisha ?: 0L) / 100.0)}")
+                            OutlinedTextField(value = loanNumber, onValueChange = { loanNumber = it }, label = { Text(if (bengali) "ঋণ নম্বর *" else "Loan number *") }, singleLine = true)
+                            OutlinedTextField(value = firstDueDate, onValueChange = { firstDueDate = it }, label = { Text(if (bengali) "প্রথম কিস্তির তারিখ (YYYY-MM-DD) *" else "First due date (YYYY-MM-DD) *") }, singleLine = true)
+                            OutlinedTextField(value = periodCount, onValueChange = { periodCount = it }, label = { Text(if (bengali) "কিস্তির সংখ্যা *" else "Number of installments *") }, singleLine = true)
+                            OutlinedTextField(value = periodsPerYear, onValueChange = { periodsPerYear = it }, label = { Text(if (bengali) "বার্ষিক পিরিয়ড *" else "Periods per year *") }, singleLine = true)
+                            Text(if (bengali) "তারিখ ও পিরিয়ডের নিয়ম প্রতিষ্ঠান অনুমোদিত হতে হবে। সময় অঞ্চল: Asia/Dhaka।" else "Period count and annual convention must be institution-approved. Time zone: Asia/Dhaka.")
+                        }
                         else -> {
                             Text("${selectedApplication?.applicationNumber.orEmpty()} • Requested: ৳ ${"%.2f".format((selectedApplication?.requestedPrincipalPoisha ?: 0L) / 100.0)}")
                             OutlinedTextField(value = approvedAmount, onValueChange = { approvedAmount = it }, label = { Text(if (bengali) "অনুমোদিত টাকা (BDT)" else "Approved amount (BDT)") }, singleLine = true)
@@ -966,12 +1001,68 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                                     val payload = JSONObject().put("id", id).put("memberId", member.id).put("productId", product.id).put("applicationNumber", app.applicationNumber).put("requestedPrincipalPoisha", poisha).toString()
                                     dao.submitApplication(app, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "LOAN_APPLICATION", aggregateId = id, eventType = "LOAN_APPLICATION_SUBMITTED", payloadJson = payload))
                                 }
+                                "DISBURSE" -> {
+                                    val app = selectedApplication ?: error("Select an approved application")
+                                    val product = products.firstOrNull { it.id == app.productId } ?: error("Loan product not found")
+                                    val periods = periodCount.toInt()
+                                    val annualPeriods = periodsPerYear.toInt()
+                                    val dueDate = LocalDate.parse(firstDueDate.trim())
+                                    val plan = LoanDisbursementPlanBuilder.build(
+                                        application = app,
+                                        product = product,
+                                        periodCount = periods,
+                                        periodsPerYear = annualPeriods,
+                                        firstDueDate = dueDate,
+                                        zoneId = ZoneId.of("Asia/Dhaka")
+                                    )
+                                    require(loanNumber.isNotBlank()) { "Loan number is required" }
+                                    val loanId = UUID.randomUUID().toString()
+                                    val firstInstallmentAmount = plan.quote.installments.first().totalDuePoisha
+                                    val loan = LoanEntity(
+                                        id = loanId,
+                                        organizationId = app.organizationId,
+                                        branchId = app.branchId,
+                                        memberId = app.memberId,
+                                        productId = product.id,
+                                        applicationId = app.id,
+                                        loanNumber = loanNumber.trim(),
+                                        principalPoisha = plan.principalPoisha,
+                                        outstandingPoisha = plan.principalPoisha,
+                                        installmentAmountPoisha = firstInstallmentAmount,
+                                        termMonths = app.requestedTermMonths
+                                    )
+                                    val interval = if (product.repaymentFrequency == "WEEKLY") RepaymentInterval.WEEKLY else RepaymentInterval.MONTHLY
+                                    val installments = LoanDisbursementScheduleFactory.createInstallments(
+                                        loan, plan.quote, dueDate, interval, ZoneId.of("Asia/Dhaka")
+                                    )
+                                    val payload = JSONObject()
+                                        .put("loanId", loan.id)
+                                        .put("applicationId", app.id)
+                                        .put("loanNumber", loan.loanNumber)
+                                        .put("principalPoisha", loan.principalPoisha)
+                                        .put("totalInterestPoisha", plan.quote.totalInterestPoisha)
+                                        .put("totalDuePoisha", plan.quote.totalDuePoisha)
+                                        .put("installmentCount", installments.size)
+                                        .put("firstDueDate", dueDate.toString())
+                                        .put("periodsPerYear", annualPeriods)
+                                        .put("interestMethod", product.interestMethod)
+                                        .toString()
+                                    dao.disburseLoan(
+                                        app.id, loan, installments,
+                                        OutboxEntity(
+                                            organizationId = app.organizationId,
+                                            aggregateType = "LOAN",
+                                            aggregateId = loan.id,
+                                            eventType = "LOAN_DISBURSED",
+                                            payloadJson = payload
+                                        )
+                                    )
+                                }
                                 else -> {
                                     val app = selectedApplication ?: error("Select an application")
                                     val approved = approvedAmount.trim().takeIf { it.isNotEmpty() }?.let {
                                         (it.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
                                     }
-                                    val id = UUID.randomUUID().toString()
                                     val payload = JSONObject().put("applicationId", app.id).put("approvedPrincipalPoisha", approved ?: JSONObject.NULL).toString()
                                     dao.reviewApplication(app.id, approved, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "LOAN_APPLICATION", aggregateId = app.id, eventType = if (approved == null) "LOAN_APPLICATION_REJECTED" else "LOAN_APPLICATION_APPROVED", payloadJson = payload))
                                 }
