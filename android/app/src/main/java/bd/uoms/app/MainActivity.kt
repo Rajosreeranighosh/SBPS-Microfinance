@@ -1356,7 +1356,7 @@ private fun LoanCollectionsPanel(
                     Button(
                         enabled = movementPoisha != null && movementPoisha > 0 &&
                             cashMovementDescription.isNotBlank() &&
-                            (cashMovementType != "TRANSFER" || transferDestinationBranch.isNotBlank())
+                            (cashMovementType != "TRANSFER" || transferDestinationBranch.isNotBlank()),
                         onClick = {
                             val amount = movementPoisha ?: return@Button
                             scope.launch {
