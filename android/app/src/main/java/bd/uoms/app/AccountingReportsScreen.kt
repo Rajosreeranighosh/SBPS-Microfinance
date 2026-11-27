@@ -213,24 +213,28 @@ internal fun AccountingReportsScreen(bengali: Boolean, onBack: () -> Unit) {
                         }
                     }
                     is InterBranchReconciliationReport -> {
-                        Text("${if (bengali) "মোট পাঠানো" else "Total sent"}: ${bdt(report.totalSentPoisha)}")
+                        Text("${if (bengali) "মোট পাঠানো (বাতিল বাদে)" else "Total sent (excluding cancelled)"}: ${bdt(report.totalSentPoisha)}")
                         Text("${if (bengali) "মোট গ্রহণ" else "Total received"}: ${bdt(report.totalReceivedPoisha)}")
                         Text("${if (bengali) "নিট বকেয়া" else "Net outstanding"}: ${bdt(report.outstandingPoisha)}")
-                        Text("${if (bengali) "মিলেছে" else "Matched"}: ${report.matchedCount}   ${if (bengali) "ব্যতিক্রম" else "Exceptions"}: ${report.exceptionCount}")
+                        Text("${if (bengali) "মিলেছে" else "Matched"}: ${report.matchedCount}   ${if (bengali) "বাতিল" else "Cancelled"}: ${report.cancelledCount}   ${if (bengali) "ব্যতিক্রম" else "Exceptions"}: ${report.exceptionCount}")
                         report.rows.forEach { row ->
                             ElevatedCard(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(12.dp)) {
                                     Text(row.transferId, style = MaterialTheme.typography.titleSmall)
                                     Text("From: ${row.sourceBranchId ?: "—"}  To: ${row.destinationBranchId ?: "—"}")
                                     Text("Sent: ${bdt(row.sentPoisha)}   Received: ${bdt(row.receivedPoisha)}")
+                                    if (row.cancelledPoisha > 0L) {
+                                        Text((if (bengali) "বাতিলের পরিমাণ" else "Cancelled amount") + ": ${bdt(row.cancelledPoisha)}")
+                                    }
                                     val label = when (row.status) {
                                         InterBranchTransferStatus.MATCHED -> if (bengali) "মিলেছে" else "Matched"
+                                        InterBranchTransferStatus.CANCELLED -> if (bengali) "বাতিল করা হয়েছে" else "Cancelled"
                                         InterBranchTransferStatus.MISSING_OUT -> if (bengali) "প্রেরণ রেকর্ড নেই" else "Missing send"
                                         InterBranchTransferStatus.MISSING_IN -> if (bengali) "গ্রহণ রেকর্ড নেই" else "Missing receive"
                                         InterBranchTransferStatus.AMOUNT_MISMATCH -> if (bengali) "পরিমাণে অমিল" else "Amount mismatch"
                                         InterBranchTransferStatus.DUPLICATE -> if (bengali) "ডুপ্লিকেট" else "Duplicate"
                                     }
-                                    Text(label, color = if (row.status == InterBranchTransferStatus.MATCHED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                    Text(label, color = if (row.status == InterBranchTransferStatus.MATCHED || row.status == InterBranchTransferStatus.CANCELLED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
