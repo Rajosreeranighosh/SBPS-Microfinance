@@ -20,6 +20,8 @@ This is a development foundation, not a production microfinance ledger.
 - The current UI supports creating products, submitting applications, and reviewing applications. Disbursement and repayment screens are not yet complete.
 - A deterministic flat/reducing interest quote engine now exists, using integer poisha, BigDecimal rate arithmetic, and explicit period-count/periods-per-year inputs. It has unit tests, but its assumptions still require institution approval.
 - Weekly/monthly date generation and a factory that maps calculated quotes into Room installment rows now exist. Month-end monthly dates remain anchored to the original first due date.
+
+- A validated disbursement-plan builder now combines an APPROVED application with its active, same-organization product, takes explicit period-count/periods-per-year/first-due-date/time-zone inputs, and returns a quote plus calendar policy for preview. It rejects missing approvals, cross-organization/product mismatches, inactive products, and unsupported frequency/interest-method values. This is still not a disbursement screen and does not post a loan.
 - The Room disbursement DAO now checks approved principal equality, organization/branch scope, sequential installment numbers, and strictly increasing due dates before saving a loan schedule.
 - These pieces are domain/data foundations; the user-facing disbursement workflow and journal posting are still not implemented.
 - Installment allocation, partial-payment allocation, overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
