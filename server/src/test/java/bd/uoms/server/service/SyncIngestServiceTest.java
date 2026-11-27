@@ -61,6 +61,36 @@ class SyncIngestServiceTest {
         verifyNoInteractions(jdbc);
     }
 
+    @Test
+    void canonicalHashIgnoresNestedJsonObjectKeyOrder() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        UUID eventId = UUID.randomUUID();
+        UUID aggregateId = UUID.randomUUID();
+        SyncEventRequest first = new SyncEventRequest(eventId, device, org, branch, "MEMBER",
+            aggregateId, "MEMBER_UPDATED", 1, Instant.parse("2026-01-01T00:00:00Z"),
+            new ObjectMapper().readTree("{\\"outer\\":{\\"a\\":1,\\"b\\":2},\\"list\\":[{\\"x\\":true,\\"y\\":false}]}"));
+        SyncEventRequest reordered = new SyncEventRequest(eventId, device, org, branch, "MEMBER",
+            aggregateId, "MEMBER_UPDATED", 1, Instant.parse("2026-01-01T00:00:00Z"),
+            new ObjectMapper().readTree("{\\"list\\":[{\\"y\\":false,\\"x\\":true}],\\"outer\\":{\\"b\\":2,\\"a\\":1}}"));
+
+        assertArrayEquals(service.payloadHash(first), service.payloadHash(reordered));
+    }
+
+    @Test
+    void rejectsChangeDownloadForBranchOutsideTokenScope() {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID allowed = UUID.randomUUID();
+        UUID denied = UUID.randomUUID();
+        assertThrows(ResponseStatusException.class,
+            () -> service.changes(jwt(org, user, device, allowed), denied, 0, 100));
+        verifyNoInteractions(jdbc);
+    }
+
     private Jwt jwt(UUID org, UUID user, UUID device, UUID branch) {
         return Jwt.withTokenValue("test-token")
             .header("alg", "none")
