@@ -44,6 +44,26 @@ class SyncIngestServiceTest {
     }
 
     @Test
+    void rejectsUnknownOrIncompleteEventContractBeforePersisting() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(true, false);
+        SyncEventRequest event = new SyncEventRequest(
+            UUID.randomUUID(), device, org, branch, "MEMBER",
+            UUID.randomUUID(), "UNREGISTERED_EVENT", 1, Instant.now(),
+            new ObjectMapper().readTree("{}")
+        );
+
+        SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
+            new SyncBatchRequest(List.of(event)));
+
+        assertEquals("REJECTED", response.results().get(0).status());
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void rejectsEventOutsideTokenBranchScope() throws Exception {
         UUID org = UUID.randomUUID();
         UUID user = UUID.randomUUID();
