@@ -134,6 +134,181 @@ public class SyncIngestService {
         return new SyncBatchResponse(results);
     }
 
+    private SyncBatchResponse.EventResult applyLoanRepayment(SyncEventRequest event, UUID actorUserId) {
+        var p = event.payload();
+        UUID repaymentId;
+        UUID loanId;
+        String receiptNumber;
+        String idempotencyKey;
+        long amount;
+        boolean allowAdvance;
+        try {
+            repaymentId = UUID.fromString(p.path("repaymentId").asText());
+            loanId = UUID.fromString(p.path("loanId").asText());
+            receiptNumber = p.path("receiptNumber").asText("");
+            idempotencyKey = p.path("idempotencyKey").asText("");
+            amount = p.path("amountPoisha").asLong(-1);
+            allowAdvance = p.path("allowAdvancePayment").asBoolean(false);
+            if (!repaymentId.equals(event.aggregateId()) || receiptNumber.isBlank()
+                || idempotencyKey.isBlank() || amount <= 0 || !p.path("allocations").isArray()
+                || p.path("allocations").isEmpty()) throw new IllegalArgumentException();
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_LOAN_REPAYMENT", "Repayment payload or allocations are invalid");
+        }
+
+        Map<String, Object> loan;
+        try {
+            loan = jdbc.queryForMap("""
+                SELECT member_id,branch_id,outstanding_paisa,principal_outstanding_paisa,
+                       interest_outstanding_paisa,status
+                FROM server_loans WHERE organization_id=? AND id=? FOR UPDATE
+                """, event.organizationId(), loanId);
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "LOAN_NOT_FOUND", "Loan has not been disbursed on the server");
+        }
+        UUID memberId = (UUID) loan.get("member_id");
+        UUID branchId = (UUID) loan.get("branch_id");
+        long outstanding = ((Number) loan.get("outstanding_paisa")).longValue();
+        long principalOutstanding = ((Number) loan.get("principal_outstanding_paisa")).longValue();
+        long interestOutstanding = ((Number) loan.get("interest_outstanding_paisa")).longValue();
+        if (!"DISBURSED".equals(loan.get("status")) || !branchId.equals(event.branchId()) || outstanding < amount) {
+            return recordDomainConflict(event, actorUserId, "LOAN_REPAYMENT_SCOPE_OR_BALANCE", "Loan is closed, outside this branch or has insufficient outstanding balance");
+        }
+
+        record Allocation(UUID installmentId, int installmentNumber, long principal, long interest,
+                          long previousPrincipalPaid, long previousInterestPaid,
+                          long principalDue, long interestDue, java.time.Instant dueAt) {}
+        List<Allocation> allocations = new ArrayList<>();
+        Set<UUID> installmentIds = new HashSet<>();
+        long principalTotal = 0;
+        long interestTotal = 0;
+        try {
+            var items = p.path("allocations");
+            for (int index = 0; index < items.size(); index++) {
+                var item = items.get(index);
+                UUID installmentId = UUID.fromString(item.path("installmentId").asText());
+                int installmentNumber = item.path("installmentNumber").asInt(-1);
+                long principal = item.path("principalPoisha").asLong(-1);
+                long interest = item.path("interestPoisha").asLong(-1);
+                if (!installmentIds.add(installmentId) || installmentNumber <= 0
+                    || principal < 0 || interest < 0 || Math.addExact(principal, interest) <= 0) {
+                    throw new IllegalArgumentException();
+                }
+                Map<String, Object> installment = jdbc.queryForMap("""
+                    SELECT installment_number,due_at,due_amount_paisa,principal_due_paisa,interest_due_paisa,
+                           principal_paid_paisa,interest_paid_paisa,status
+                    FROM server_loan_installments
+                    WHERE organization_id=? AND loan_id=? AND id=? FOR UPDATE
+                    """, event.organizationId(), loanId, installmentId);
+                if (((Number) installment.get("installment_number")).intValue() != installmentNumber
+                    || "PAID".equals(installment.get("status"))) throw new IllegalArgumentException();
+                java.time.Instant dueAt = ((Timestamp) installment.get("due_at")).toInstant();
+                if (!allowAdvance && dueAt.isAfter(event.occurredAt())) throw new IllegalArgumentException();
+                long previousPrincipal = ((Number) installment.get("principal_paid_paisa")).longValue();
+                long previousInterest = ((Number) installment.get("interest_paid_paisa")).longValue();
+                long principalDue = ((Number) installment.get("principal_due_paisa")).longValue();
+                long interestDue = ((Number) installment.get("interest_due_paisa")).longValue();
+                if (principal > principalDue - previousPrincipal || interest > interestDue - previousInterest) {
+                    throw new IllegalArgumentException();
+                }
+                principalTotal = Math.addExact(principalTotal, principal);
+                interestTotal = Math.addExact(interestTotal, interest);
+                allocations.add(new Allocation(installmentId, installmentNumber, principal, interest,
+                    previousPrincipal, previousInterest, principalDue, interestDue, dueAt));
+            }
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_REPAYMENT_ALLOCATION",
+                "Repayment allocation references an invalid, future or overpaid installment");
+        }
+        if (Math.addExact(principalTotal, interestTotal) != amount
+            || principalTotal > principalOutstanding || interestTotal > interestOutstanding) {
+            return recordDomainConflict(event, actorUserId, "REPAYMENT_ALLOCATION_TOTAL_MISMATCH",
+                "Principal and interest allocations do not match the receipt or loan outstanding components");
+        }
+        long outstandingAfter = outstanding - amount;
+        int inserted = jdbc.update("""
+            INSERT INTO server_loan_repayments
+              (organization_id,id,branch_id,loan_id,member_id,event_id,receipt_number,amount_paisa,
+               outstanding_after_paisa,idempotency_key,occurred_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT DO NOTHING
+            """, event.organizationId(), repaymentId, branchId, loanId, memberId, event.eventId(),
+            receiptNumber, amount, outstandingAfter, idempotencyKey, Timestamp.from(event.occurredAt()));
+        if (inserted != 1) {
+            return recordDomainConflict(event, actorUserId, "REPAYMENT_IDEMPOTENCY_CONFLICT",
+                "Repayment ID, receipt number or business idempotency key already exists");
+        }
+
+        int loanUpdated = jdbc.update("""
+            UPDATE server_loans
+            SET outstanding_paisa=?,principal_outstanding_paisa=?,interest_outstanding_paisa=?,
+                status=CASE WHEN ?=0 THEN 'CLOSED' ELSE 'DISBURSED' END
+            WHERE organization_id=? AND id=? AND outstanding_paisa=?
+              AND principal_outstanding_paisa=? AND interest_outstanding_paisa=?
+            """, outstandingAfter, principalOutstanding - principalTotal, interestOutstanding - interestTotal,
+            outstandingAfter, event.organizationId(), loanId, outstanding, principalOutstanding, interestOutstanding);
+        if (loanUpdated != 1) {
+            throw new IllegalStateException("Loan balance changed while locked");
+        }
+        for (Allocation allocation : allocations) {
+            long principalPaid = allocation.previousPrincipalPaid() + allocation.principal();
+            long interestPaid = allocation.previousInterestPaid() + allocation.interest();
+            String status = principalPaid == allocation.principalDue() && interestPaid == allocation.interestDue()
+                ? "PAID" : "PARTIAL";
+            jdbc.update("""
+                UPDATE server_loan_installments
+                SET principal_paid_paisa=?,interest_paid_paisa=?,status=?
+                WHERE organization_id=? AND loan_id=? AND id=?
+                  AND principal_paid_paisa=? AND interest_paid_paisa=?
+                """, principalPaid, interestPaid, status, event.organizationId(), loanId,
+                allocation.installmentId(), allocation.previousPrincipalPaid(), allocation.previousInterestPaid());
+            jdbc.update("""
+                INSERT INTO server_loan_repayment_allocations
+                  (organization_id,repayment_id,loan_id,installment_id,installment_number,principal_paisa,interest_paisa)
+                VALUES (?,?,?,?,?,?,?)
+                """, event.organizationId(), repaymentId, loanId, allocation.installmentId(),
+                allocation.installmentNumber(), allocation.principal(), allocation.interest());
+        }
+        postLoanRepaymentJournal(event, branchId, amount, principalTotal, interestTotal);
+        jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+            event.organizationId(), event.eventId());
+        return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Loan repayment allocations and balanced journal posted");
+    }
+
+    private void postLoanRepaymentJournal(
+        SyncEventRequest event, UUID branchId, long amount, long principal, long interest
+    ) {
+        if (amount != principal + interest) throw new IllegalArgumentException("Repayment journal is unbalanced");
+        UUID cash = ensureSystemAccount(event.organizationId(), branchId, "CASH_ON_HAND");
+        UUID loanPrincipal = ensureSystemAccount(event.organizationId(), branchId, "LOAN_PRINCIPAL_RECEIVABLE");
+        UUID interestIncome = interest > 0
+            ? ensureSystemAccount(event.organizationId(), branchId, "LOAN_INTEREST_INCOME") : null;
+        UUID journalId = jdbc.queryForObject("""
+            INSERT INTO server_journal_entries
+              (organization_id,branch_id,event_id,journal_type,narration,occurred_at)
+            VALUES (?,?,?,'LOAN_REPAYMENT',?,?) RETURNING id
+            """, UUID.class, event.organizationId(), branchId, event.eventId(),
+            event.payload().path("receiptNumber").asText("Loan repayment"), Timestamp.from(event.occurredAt()));
+        jdbc.update("""
+            INSERT INTO server_journal_lines
+              (organization_id,journal_entry_id,account_id,debit_paisa,credit_paisa)
+            VALUES (?,?,?, ?,0),(?,?,?,0,?)
+            """, event.organizationId(), journalId, cash, amount,
+            event.organizationId(), journalId, loanPrincipal, principal);
+        if (interest > 0) {
+            jdbc.update("""
+                INSERT INTO server_journal_lines
+                  (organization_id,journal_entry_id,account_id,debit_paisa,credit_paisa)
+                VALUES (?,?,?,0,?)
+                """, event.organizationId(), journalId, interestIncome, interest);
+        }
+        Boolean balanced = jdbc.queryForObject("""
+            SELECT COALESCE(SUM(debit_paisa),0)=COALESCE(SUM(credit_paisa),0)
+            FROM server_journal_lines WHERE organization_id=? AND journal_entry_id=?
+            """, Boolean.class, event.organizationId(), journalId);
+        if (!Boolean.TRUE.equals(balanced)) throw new IllegalStateException("Loan repayment journal is not balanced");
+    }
+
     private SyncBatchResponse.EventResult applyLoanDisbursement(SyncEventRequest event, UUID actorUserId) {
         var p = event.payload();
         UUID loanId;
@@ -249,6 +424,7 @@ public class SyncIngestService {
 
     private SyncBatchResponse.EventResult applyFinancialEvent(SyncEventRequest event, UUID actorUserId) {
         if ("LOAN_DISBURSED".equals(event.eventType())) return applyLoanDisbursement(event, actorUserId);
+        if ("REPAYMENT_POSTED".equals(event.eventType())) return applyLoanRepayment(event, actorUserId);
         if (!Set.of("SAVINGS_DEPOSIT", "SAVINGS_WITHDRAWAL").contains(event.eventType())) return null;
         var p = event.payload();
         UUID transactionId;
@@ -683,9 +859,11 @@ public class SyncIngestService {
             case "INTER_BRANCH_PAYABLE" -> "Inter-branch payable";
             case "SAVINGS_LIABILITY" -> "Member savings liability";
             case "LOAN_PRINCIPAL_RECEIVABLE" -> "Loan principal receivable";
+            case "LOAN_INTEREST_INCOME" -> "Loan interest income";
             default -> throw new IllegalArgumentException("Unsupported system account code");
         };
-        String accountClass = Set.of("INTER_BRANCH_PAYABLE", "SAVINGS_LIABILITY").contains(code) ? "LIABILITY" : "ASSET";
+        String accountClass = Set.of("INTER_BRANCH_PAYABLE", "SAVINGS_LIABILITY").contains(code) ? "LIABILITY"
+            : "LOAN_INTEREST_INCOME".equals(code) ? "INCOME" : "ASSET";
         jdbc.update("""
             INSERT INTO server_ledger_accounts
               (organization_id,branch_id,account_code,account_name,account_class,is_system)
