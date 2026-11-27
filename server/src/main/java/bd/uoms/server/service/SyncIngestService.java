@@ -78,7 +78,14 @@ public class SyncIngestService {
                     "SELECT payload_sha256 FROM sync_events WHERE organization_id=? AND event_id=?",
                     (rs, row) -> rs.getBytes(1), event.organizationId(), event.eventId());
                 if (MessageDigest.isEqual(existing, hash)) {
-                    results.add(new SyncBatchResponse.EventResult(event.eventId(), "DUPLICATE", "Previously accepted"));
+                    String processingStatus = jdbc.queryForObject(
+                        "SELECT processing_status FROM sync_events WHERE organization_id=? AND event_id=?",
+                        String.class, event.organizationId(), event.eventId());
+                    String acknowledgement = "APPLIED".equals(processingStatus) ? "APPLIED"
+                        : "CONFLICT".equals(processingStatus) ? "CONFLICT"
+                        : "REJECTED".equals(processingStatus) ? "REJECTED" : "DUPLICATE";
+                    results.add(new SyncBatchResponse.EventResult(event.eventId(), acknowledgement,
+                        "Previously received; current server status: " + processingStatus));
                 } else {
                     jdbc.update("""
                         INSERT INTO sync_conflicts
