@@ -26,7 +26,8 @@ public class SyncIngestService {
 
     public SyncIngestService(JdbcTemplate jdbc, ObjectMapper mapper) {
         this.jdbc = jdbc;
-        this.canonicalMapper = mapper.copy().configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
+        this.canonicalMapper = mapper.copy().configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
+            .configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
     }
 
     @Transactional
@@ -114,12 +115,18 @@ public class SyncIngestService {
 
     private byte[] payloadHash(SyncEventRequest event) {
         try {
-            String canonical = canonicalMapper.writeValueAsString(Map.of(
-                "aggregateId", event.aggregateId(), "aggregateType", event.aggregateType(),
-                "branchId", event.branchId(), "deviceId", event.deviceId(),
-                "eventId", event.eventId(), "eventType", event.eventType(),
-                "occurredAt", event.occurredAt(), "organizationId", event.organizationId(),
-                "payload", event.payload(), "schemaVersion", event.schemaVersion()));
+            Map<String, Object> envelope = new TreeMap<>();
+            envelope.put("aggregateId", event.aggregateId());
+            envelope.put("aggregateType", event.aggregateType());
+            envelope.put("branchId", event.branchId());
+            envelope.put("deviceId", event.deviceId());
+            envelope.put("eventId", event.eventId());
+            envelope.put("eventType", event.eventType());
+            envelope.put("occurredAt", event.occurredAt());
+            envelope.put("organizationId", event.organizationId());
+            envelope.put("payload", canonicalNode(event.payload()));
+            envelope.put("schemaVersion", event.schemaVersion());
+            String canonical = canonicalMapper.writeValueAsString(envelope);
             return MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
         } catch (JsonProcessingException | NoSuchAlgorithmException ex) {
             throw new IllegalStateException("Unable to hash sync event", ex);
