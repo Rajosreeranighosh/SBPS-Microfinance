@@ -1,0 +1,47 @@
+# Loan lifecycle
+
+## Implemented offline foundation
+
+The Android Room database currently models:
+
+- Loan products with bilingual names, annual nominal rate in basis points, term, repayment frequency, and flat/reducing method selection.
+- Applications with requested and approved principal, branch/member/product scope, review status, and timestamps.
+- Disbursed loans with principal, outstanding principal, installment amount, term, and lifecycle status.
+- Installments with due date, due amount, paid amount, and status.
+- Repayments with an idempotency key and resulting outstanding principal.
+- Outbox events written in the same Room transaction as the local business operation.
+
+The DAO enforces positive amounts, organization/branch/member scope consistency, application review state, approval not exceeding requested principal, and repayment not exceeding the current outstanding balance. Loan balance updates use an optimistic conditional update inside a database transaction.
+
+## Important current limitations
+
+This is a development foundation, not a production microfinance ledger.
+
+- The current UI supports creating products, submitting applications, and reviewing applications. Disbursement and repayment screens are not yet complete.
+- Interest method and annual rate are stored as product configuration only. No validated flat-rate or reducing-balance calculation engine exists yet.
+- Installment allocation, partial-payment allocation, overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
+- A repayment currently changes the loan outstanding principal, but it is not yet allocated across installment principal, interest, fees, or penalties.
+- No double-entry accounting journal is posted for disbursement or collection.
+- Offline outbox events are persisted, but authenticated server synchronization, server-side idempotency, conflict resolution, and audit review are not yet implemented.
+- Local organization and branch IDs are demo constants. They must be replaced with authenticated organization/branch context before production.
+
+## Required implementation order
+
+1. Define and approve the institution's loan calculation policy: flat vs reducing balance, day-count convention, rounding, payment frequency, first due date, grace period, fees, and early/late payment treatment.
+2. Implement deterministic schedule calculation with decimal-safe arithmetic and unit tests against approved examples.
+3. Implement disbursement with schedule persistence and balanced accounting journal entries.
+4. Implement collection allocation to due interest, principal, fees, and penalties according to the approved policy; update installment balances atomically.
+5. Add reversals and correction workflows without editing posted financial records.
+6. Add server APIs with authorization, tenant/branch validation, idempotency, immutable audit trail, and reconciliation.
+7. Add migration tests, backup/restore tests, offline/online conflict tests, and financial invariant tests.
+8. Complete Bangladesh regulatory, tax, privacy, security, and operational review with qualified professionals before any live deployment.
+
+## Financial invariants to test
+
+- Posted amounts are positive integer poisha; never use binary floating point for stored money.
+- Sum of schedule components equals the approved total obligation under the approved calculation policy.
+- Repayment allocations never exceed the remaining amount due in any component.
+- Loan outstanding equals the sum of remaining principal balances.
+- Every posted disbursement and repayment has balanced debit and credit journal entries.
+- Duplicate event delivery cannot create a second financial posting.
+- A correction is represented by a linked reversal and replacement, never by editing a posted transaction.
