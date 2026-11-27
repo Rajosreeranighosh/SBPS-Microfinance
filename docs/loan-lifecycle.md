@@ -39,7 +39,7 @@ This is a development foundation, not a production microfinance ledger.
 1. Define and approve the institution's loan calculation policy: flat vs reducing balance, day-count convention, rounding, payment frequency, first due date, grace period, fees, and early/late payment treatment.
 2. Implement deterministic schedule calculation with decimal-safe arithmetic and unit tests against approved examples.
 3. Implement disbursement with schedule persistence and balanced accounting journal entries.
-4. Obtain formal approval for component priority and oldest-due ordering; integrate the explicit-policy preview with the allocated Room transaction. Future-installment prepayments, fees, and penalties remain unsupported until separately designed and approved.
+4. Obtain formal approval for component priority and oldest-due ordering; integrate the explicit-policy preview with the allocated Room transaction. Advance installment collections are now supported behind an explicit caller authorization flag; the institution must approve when staff may use it. Fees and penalties remain unsupported.
 5. Add reversals and correction workflows without editing posted financial records.
 6. Add server APIs with authorization, tenant/branch validation, idempotency, immutable audit trail, and reconciliation.
 7. Add migration tests, backup/restore tests, offline/online conflict tests, and financial invariant tests.
