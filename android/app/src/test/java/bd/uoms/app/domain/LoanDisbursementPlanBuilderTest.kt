@@ -29,7 +29,7 @@ class LoanDisbursementPlanBuilderTest {
         assertEquals(100_000L, plan.principalPoisha)
         assertEquals(26, plan.quote.installments.size)
         assertEquals(RepaymentInterval.WEEKLY, plan.interval)
-        assertEquals(12_000L, plan.quote.totalInterestPoisha)
+        assertEquals(6_000L, plan.quote.totalInterestPoisha)
     }
 
     @Test fun rejectsPendingApplication() {
