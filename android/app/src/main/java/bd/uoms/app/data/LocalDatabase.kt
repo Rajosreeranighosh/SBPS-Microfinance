@@ -9,6 +9,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.flow.Flow
@@ -53,8 +54,20 @@ interface MemberDao {
     @Query("SELECT * FROM members WHERE organizationId = :organizationId ORDER BY memberNumber")
     fun observeMembers(organizationId: String): Flow<List<MemberEntity>>
 
+    @Query("SELECT * FROM members WHERE organizationId = :organizationId AND (memberNumber LIKE :query OR nameBn LIKE :query OR nameEn LIKE :query OR phone LIKE :query) ORDER BY memberNumber")
+    fun searchMembers(organizationId: String, query: String): Flow<List<MemberEntity>>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(member: MemberEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOutbox(event: OutboxEntity)
+
+    @Transaction
+    suspend fun insertMemberAndQueueSync(member: MemberEntity, event: OutboxEntity) {
+        insert(member)
+        insertOutbox(event)
+    }
 }
 
 @Dao
