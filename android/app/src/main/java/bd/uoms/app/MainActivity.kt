@@ -24,6 +24,8 @@ import bd.uoms.app.data.MemberGroupEntity
 import bd.uoms.app.data.SavingsProductEntity
 import bd.uoms.app.data.SavingsAccountEntity
 import bd.uoms.app.data.SavingsTransactionEntity
+import bd.uoms.app.data.LoanProductEntity
+import bd.uoms.app.data.LoanApplicationEntity
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -44,9 +46,12 @@ private fun UomsApp() {
     var showMembers by remember { mutableStateOf(false) }
     var showStructure by remember { mutableStateOf(false) }
     var showSavings by remember { mutableStateOf(false) }
+    var showLoans by remember { mutableStateOf(false) }
 
     MaterialTheme {
-        if (showSavings) {
+        if (showLoans) {
+            LoanManagementScreen(bengali = bengali, onBack = { showLoans = false })
+        } else if (showSavings) {
             SavingsManagementScreen(bengali = bengali, onBack = { showSavings = false })
         } else if (showMembers) {
             MemberManagementScreen(
@@ -145,6 +150,17 @@ private fun UomsApp() {
                             Column(Modifier.weight(1f)) {
                                 Text(if (bengali) "সঞ্চয় ব্যবস্থাপনা" else "Savings management", style = MaterialTheme.typography.titleMedium)
                                 Text(if (bengali) "সঞ্চয় পণ্য, হিসাব, জমা ও উত্তোলন" else "Products, accounts, deposits and withdrawals", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null)
+                        }
+                    }
+                    Card(onClick = { showLoans = true }, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.AccountBalance, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(if (bengali) "ঋণ ব্যবস্থাপনা" else "Loan management", style = MaterialTheme.typography.titleMedium)
+                                Text(if (bengali) "ঋণ পণ্য, আবেদন ও অনুমোদন" else "Loan products, applications and review", style = MaterialTheme.typography.bodySmall)
                             }
                             Icon(Icons.Default.ChevronRight, contentDescription = null)
                         }
@@ -772,6 +788,204 @@ private fun SavingsHistoryDialog(account: SavingsAccountEntity, bengali: Boolean
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(if (bengali) "বন্ধ" else "Close") } }
     )
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val db = remember { LocalDatabase.get(context) }
+    val scope = rememberCoroutineScope()
+    val dao = db.loanDao()
+    val products by dao.observeProducts(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    val applications by dao.observeApplications(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    val members by db.memberDao().observeMembers(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    var tab by remember { mutableIntStateOf(0) }
+    var dialog by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var nameBn by remember { mutableStateOf("") }
+    var nameEn by remember { mutableStateOf("") }
+    var rate by remember { mutableStateOf("0") }
+    var term by remember { mutableStateOf("12") }
+    var frequency by remember { mutableStateOf("WEEKLY") }
+    var method by remember { mutableStateOf("FLAT") }
+    var appNumber by remember { mutableStateOf("") }
+    var principal by remember { mutableStateOf("") }
+    var selectedMember by remember { mutableStateOf<MemberEntity?>(null) }
+    var selectedProduct by remember { mutableStateOf<LoanProductEntity?>(null) }
+    var selectedApplication by remember { mutableStateOf<LoanApplicationEntity?>(null) }
+    var approvedAmount by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun clearForm() {
+        code = ""; nameBn = ""; nameEn = ""; rate = "0"; term = "12"
+        appNumber = ""; principal = ""; approvedAmount = ""
+        selectedMember = null; selectedProduct = null; selectedApplication = null
+        frequency = "WEEKLY"; method = "FLAT"; error = null; menu = false
+    }
+
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(if (bengali) "ঋণ ব্যবস্থাপনা" else "Loan management") },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") } },
+            actions = {
+                TextButton(onClick = {
+                    clearForm()
+                    dialog = if (tab == 0) "PRODUCT" else "APPLICATION"
+                }) { Icon(Icons.Default.Add, contentDescription = null); Text(if (bengali) "নতুন" else "Add") }
+            }
+        )
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(if (bengali) "ঋণ পণ্য" else "Products") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (bengali) "আবেদন" else "Applications") })
+            }
+            Spacer(Modifier.height(12.dp))
+            if (tab == 0) {
+                Text(if (bengali) "মোট ঋণ পণ্য: ${products.size}" else "Loan products: ${products.size}")
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(products, key = { it.id }) { product ->
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            ListItem(
+                                headlineContent = { Text(product.nameBn) },
+                                supportingContent = { Text("${product.code} • ${product.nameEn.orEmpty()} • ${product.annualRateBasisPoints / 100.0}% • ${product.termMonths} months") },
+                                trailingContent = { Text(product.repaymentFrequency) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(if (bengali) "মোট আবেদন: ${applications.size}" else "Applications: ${applications.size}")
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(applications, key = { it.id }) { application ->
+                        val member = members.firstOrNull { it.id == application.memberId }
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column {
+                                ListItem(
+                                    headlineContent = { Text("${application.applicationNumber} • ${member?.nameBn ?: application.memberId}") },
+                                    supportingContent = { Text("৳ ${"%.2f".format(application.requestedPrincipalPoisha / 100.0)} • ${application.requestedTermMonths} months • ${application.status}") },
+                                    leadingContent = { Icon(Icons.Default.Description, contentDescription = null) }
+                                )
+                                if (application.status == "PENDING") {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                                        TextButton(onClick = {
+                                            selectedApplication = application
+                                            approvedAmount = (application.requestedPrincipalPoisha / 100.0).toString()
+                                            dialog = "REVIEW"
+                                        }) { Text(if (bengali) "পর্যালোচনা" else "Review") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (dialog.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { dialog = ""; clearForm() },
+            title = { Text(when (dialog) {
+                "PRODUCT" -> if (bengali) "নতুন ঋণ পণ্য" else "New loan product"
+                "APPLICATION" -> if (bengali) "ঋণের আবেদন" else "New loan application"
+                else -> if (bengali) "আবেদন পর্যালোচনা" else "Review application"
+            }) },
+            text = {
+                Column(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (dialog) {
+                        "PRODUCT" -> {
+                            OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text(if (bengali) "পণ্য কোড *" else "Product code *") }, singleLine = true)
+                            OutlinedTextField(value = nameBn, onValueChange = { nameBn = it }, label = { Text(if (bengali) "নাম (বাংলা) *" else "Name (Bangla) *") }, singleLine = true)
+                            OutlinedTextField(value = nameEn, onValueChange = { nameEn = it }, label = { Text(if (bengali) "নাম (ইংরেজি)" else "Name (English)") }, singleLine = true)
+                            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text(if (bengali) "বার্ষিক হার (%)" else "Annual rate (%)") }, singleLine = true)
+                            OutlinedTextField(value = term, onValueChange = { term = it }, label = { Text(if (bengali) "মেয়াদ (মাস)" else "Term (months)") }, singleLine = true)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = frequency == "WEEKLY", onClick = { frequency = "WEEKLY" }, label = { Text(if (bengali) "সাপ্তাহিক" else "Weekly") })
+                                FilterChip(selected = frequency == "MONTHLY", onClick = { frequency = "MONTHLY" }, label = { Text(if (bengali) "মাসিক" else "Monthly") })
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = method == "FLAT", onClick = { method = "FLAT" }, label = { Text("Flat") })
+                                FilterChip(selected = method == "REDUCING", onClick = { method = "REDUCING" }, label = { Text("Reducing") })
+                            }
+                        }
+                        "APPLICATION" -> {
+                            Box {
+                                OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(selectedMember?.let { "${it.memberNumber} • ${it.nameBn}" } ?: if (bengali) "সদস্য নির্বাচন *" else "Select member *")
+                                }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    members.forEach { member -> DropdownMenuItem(text = { Text("${member.memberNumber} • ${member.nameBn}") }, onClick = { selectedMember = member; menu = false }) }
+                                }
+                            }
+                            Box {
+                                OutlinedButton(onClick = { menu = !menu }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(selectedProduct?.nameBn ?: if (bengali) "ঋণ পণ্য নির্বাচন *" else "Select loan product *")
+                                }
+                                DropdownMenu(expanded = menu && selectedMember != null, onDismissRequest = { menu = false }) {
+                                    products.forEach { product -> DropdownMenuItem(text = { Text(product.nameBn) }, onClick = { selectedProduct = product; menu = false }) }
+                                }
+                            }
+                            OutlinedTextField(value = appNumber, onValueChange = { appNumber = it }, label = { Text(if (bengali) "আবেদন নম্বর *" else "Application number *") }, singleLine = true)
+                            OutlinedTextField(value = principal, onValueChange = { principal = it }, label = { Text(if (bengali) "আবেদিত টাকা (BDT) *" else "Requested amount (BDT) *") }, singleLine = true)
+                            Text(if (bengali) "পণ্যের নির্ধারিত মেয়াদ প্রয়োগ হবে।" else "The selected product's configured term will be used.")
+                        }
+                        else -> {
+                            Text("${selectedApplication?.applicationNumber.orEmpty()} • Requested: ৳ ${"%.2f".format((selectedApplication?.requestedPrincipalPoisha ?: 0L) / 100.0)}")
+                            OutlinedTextField(value = approvedAmount, onValueChange = { approvedAmount = it }, label = { Text(if (bengali) "অনুমোদিত টাকা (BDT)" else "Approved amount (BDT)") }, singleLine = true)
+                            Text(if (bengali) "প্রত্যাখ্যান করতে অনুমোদিত টাকার ঘর খালি রাখুন।" else "Leave approved amount blank to reject.")
+                        }
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    scope.launch {
+                        try {
+                            when (dialog) {
+                                "PRODUCT" -> {
+                                    val bps = (rate.toBigDecimal() * java.math.BigDecimal(100)).intValueExact()
+                                    val months = term.toInt()
+                                    require(code.isNotBlank() && nameBn.isNotBlank() && bps >= 0 && months > 0)
+                                    val id = UUID.randomUUID().toString()
+                                    val p = LoanProductEntity(id = id, organizationId = LOCAL_ORGANIZATION_ID, code = code.trim(), nameBn = nameBn.trim(), nameEn = nameEn.trim().ifBlank { null }, annualRateBasisPoints = bps, termMonths = months, repaymentFrequency = frequency, interestMethod = method)
+                                    val payload = JSONObject().put("id", id).put("code", p.code).put("annualRateBasisPoints", bps).put("termMonths", months).toString()
+                                    dao.createProduct(p, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "LOAN_PRODUCT", aggregateId = id, eventType = "LOAN_PRODUCT_CREATED", payloadJson = payload))
+                                }
+                                "APPLICATION" -> {
+                                    val member = selectedMember ?: error("Select a member")
+                                    val product = selectedProduct ?: error("Select a loan product")
+                                    val poisha = (principal.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                                    require(poisha > 0 && appNumber.isNotBlank())
+                                    val id = UUID.randomUUID().toString()
+                                    val app = LoanApplicationEntity(id = id, organizationId = LOCAL_ORGANIZATION_ID, branchId = LOCAL_BRANCH_ID, memberId = member.id, productId = product.id, applicationNumber = appNumber.trim(), requestedPrincipalPoisha = poisha, requestedTermMonths = product.termMonths)
+                                    val payload = JSONObject().put("id", id).put("memberId", member.id).put("productId", product.id).put("applicationNumber", app.applicationNumber).put("requestedPrincipalPoisha", poisha).toString()
+                                    dao.submitApplication(app, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "LOAN_APPLICATION", aggregateId = id, eventType = "LOAN_APPLICATION_SUBMITTED", payloadJson = payload))
+                                }
+                                else -> {
+                                    val app = selectedApplication ?: error("Select an application")
+                                    val approved = approvedAmount.trim().takeIf { it.isNotEmpty() }?.let {
+                                        (it.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                                    }
+                                    val id = UUID.randomUUID().toString()
+                                    val payload = JSONObject().put("applicationId", app.id).put("approvedPrincipalPoisha", approved ?: JSONObject.NULL).toString()
+                                    dao.reviewApplication(app.id, approved, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "LOAN_APPLICATION", aggregateId = app.id, eventType = if (approved == null) "LOAN_APPLICATION_REJECTED" else "LOAN_APPLICATION_APPROVED", payloadJson = payload))
+                                }
+                            }
+                            dialog = ""; clearForm()
+                        } catch (e: Exception) {
+                            error = if (bengali) "সংরক্ষণ হয়নি: ${e.message ?: "তথ্য যাচাই করুন"}" else "Not saved: ${e.message ?: "Check the details"}"
+                        }
+                    }
+                }) { Text(if (bengali) "সংরক্ষণ" else "Save") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = ""; clearForm() }) { Text(if (bengali) "বাতিল" else "Cancel") } }
+        )
+    }
 }
 
 @Composable
