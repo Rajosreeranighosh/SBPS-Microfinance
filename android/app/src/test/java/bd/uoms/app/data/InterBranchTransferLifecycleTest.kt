@@ -140,6 +140,69 @@ class InterBranchTransferLifecycleTest {
         assertNull(ledger.findByIdempotency(t.organizationId, "operational:TRANSFER_IN:${t.id}"))
     }
 
+    @Test fun sendingBranchCanCancelPendingTransferWithBalancedReversalOnlyOnce(): Unit = runBlocking {
+        configureLedger()
+        val t = transfer()
+        dao.initiateCashTransfer(t, source(t), event(t, "CASH_TRANSFER_INITIATED"))
+        assertEquals(1, dao.observePendingOutgoingTransfers(t.organizationId, "branch-a").first().size)
+        val reversal = BranchCashMovementEntity(
+            id = "movement-cancel-1", organizationId = t.organizationId, branchId = t.sourceBranchId,
+            movementType = "TRANSFER_CANCEL", amountPoisha = t.amountPoisha,
+            description = "Cancel transfer: ${t.description}", counterparty = t.destinationBranchId,
+            referenceNumber = t.id, idempotencyKey = "${t.id}:CANCEL", occurredAtEpochMs = 3000L
+        )
+        dao.cancelPendingCashTransfer(t.organizationId, t.id, "branch-a", reversal,
+            event(t, "CASH_TRANSFER_CANCELLED"))
+        assertEquals("CANCELLED", dao.branchCashTransfer(t.organizationId, t.id)?.status)
+        assertEquals(0, dao.observePendingOutgoingTransfers(t.organizationId, "branch-a").first().size)
+        val journal = ledger.findByIdempotency(t.organizationId, "operational:TRANSFER_CANCEL:${t.id}")!!
+        val lines = ledger.linesForEntry(journal.id)
+        assertEquals(t.amountPoisha, lines.sumOf { it.debitPoisha })
+        assertEquals(t.amountPoisha, lines.sumOf { it.creditPoisha })
+        assertEquals(t.amountPoisha, lines.single { it.accountHeadId == "cash" }.debitPoisha)
+        assertEquals(t.amountPoisha, lines.single { it.accountHeadId == "receivable" }.creditPoisha)
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                dao.cancelPendingCashTransfer(t.organizationId, t.id, "branch-a", reversal,
+                    event(t, "CASH_TRANSFER_CANCELLED"))
+            }
+        }
+    }
+
+    @Test fun receivingBranchCannotCancelAndReceivedTransferCannotBeCancelled(): Unit = runBlocking {
+        configureLedger()
+        val t = transfer()
+        dao.initiateCashTransfer(t, source(t), event(t, "CASH_TRANSFER_INITIATED"))
+        val reversal = BranchCashMovementEntity(
+            id = "movement-cancel-2", organizationId = t.organizationId, branchId = t.sourceBranchId,
+            movementType = "TRANSFER_CANCEL", amountPoisha = t.amountPoisha,
+            description = "Cancel transfer: ${t.description}", counterparty = t.destinationBranchId,
+            referenceNumber = t.id, idempotencyKey = "${t.id}:CANCEL", occurredAtEpochMs = 3000L
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                dao.cancelPendingCashTransfer(t.organizationId, t.id, "branch-b", reversal,
+                    event(t, "CASH_TRANSFER_CANCELLED"))
+            }
+        }
+        val receipt = BranchCashMovementEntity(
+            id = "movement-in-4", organizationId = t.organizationId, branchId = t.destinationBranchId,
+            movementType = "TRANSFER_IN", amountPoisha = t.amountPoisha,
+            description = t.description, counterparty = t.sourceBranchId,
+            referenceNumber = t.id, idempotencyKey = "${t.id}:IN", occurredAtEpochMs = 2000L
+        )
+        dao.confirmCashTransferReceipt(t.organizationId, t.id, "branch-b", receipt,
+            event(t, "CASH_TRANSFER_RECEIVED"))
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                dao.cancelPendingCashTransfer(t.organizationId, t.id, "branch-a", reversal,
+                    event(t, "CASH_TRANSFER_CANCELLED"))
+            }
+        }
+        assertEquals("RECEIVED", dao.branchCashTransfer(t.organizationId, t.id)?.status)
+        assertNull(ledger.findByIdempotency(t.organizationId, "operational:TRANSFER_CANCEL:${t.id}"))
+    }
+
     @Test fun cannotReceiveTransferAtWrongBranch(): Unit = runBlocking {
         configureLedger()
         val t = transfer()
