@@ -9,6 +9,7 @@ The Android Room database currently models:
 - Disbursed loans with principal, outstanding principal, installment amount, term, and lifecycle status.
 - Installments with due date, aggregate due/paid amounts, and separate principal/interest due/paid components for schedules created under schema v5. Legacy v4 rows retain NULL component fields because their historical principal/interest split cannot be inferred safely.
 - Repayments with an idempotency key and resulting outstanding principal.
+- Schema v6 introduces persisted principal/interest allocation rows linked to each repayment and installment. This is storage only; allocation rows are not yet posted by the repayment DAO.
 - Outbox events written in the same Room transaction as the local business operation.
 
 The DAO enforces positive amounts, organization/branch/member scope consistency, application review state, approval not exceeding requested principal, and repayment not exceeding the current outstanding balance. Loan balance updates use an optimistic conditional update inside a database transaction.
