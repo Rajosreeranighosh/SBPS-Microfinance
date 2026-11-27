@@ -1341,7 +1341,8 @@ private fun LoanCollectionsPanel(
                             scope.launch {
                                 cashError = null
                                 runCatching {
-                                    dao.closeBranchCashDay(BranchCashDayClosingEntity(
+                                    val closing = BranchCashDayClosingEntity(
+                                        id = UUID.randomUUID().toString(),
                                         organizationId = LOCAL_ORGANIZATION_ID,
                                         branchId = LOCAL_BRANCH_ID,
                                         businessDate = reportDate.toString(),
@@ -1353,7 +1354,25 @@ private fun LoanCollectionsPanel(
                                         countedClosingPoisha = counted,
                                         variancePoisha = variance,
                                         notes = cashNotes.takeIf { it.isNotBlank() }
-                                    ))
+                                    )
+                                    val event = OutboxEntity(
+                                        organizationId = LOCAL_ORGANIZATION_ID,
+                                        aggregateType = "BRANCH_CASH_DAY_CLOSING",
+                                        aggregateId = closing.id,
+                                        eventType = "CASH_DAY_CLOSED",
+                                        payloadJson = JSONObject()
+                                            .put("branchId", closing.branchId)
+                                            .put("businessDate", closing.businessDate)
+                                            .put("openingCashPoisha", closing.openingCashPoisha)
+                                            .put("loanCollectionsPoisha", closing.loanCollectionsPoisha)
+                                            .put("savingsDepositsPoisha", closing.savingsDepositsPoisha)
+                                            .put("savingsWithdrawalsPoisha", closing.savingsWithdrawalsPoisha)
+                                            .put("expectedClosingPoisha", closing.expectedClosingPoisha)
+                                            .put("countedClosingPoisha", closing.countedClosingPoisha)
+                                            .put("variancePoisha", closing.variancePoisha)
+                                            .toString()
+                                    )
+                                    dao.closeBranchCashDay(closing, event)
                                 }.onFailure { cashError = it.message ?: "Cash closing failed" }
                             }
                         }
