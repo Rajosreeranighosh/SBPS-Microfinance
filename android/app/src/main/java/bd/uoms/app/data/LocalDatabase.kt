@@ -526,7 +526,7 @@ interface LoanDao {
     suspend fun insertCashDayClosing(closing: BranchCashDayClosingEntity)
 
     @Transaction
-    suspend fun closeBranchCashDay(closing: BranchCashDayClosingEntity) {
+    suspend fun closeBranchCashDay(closing: BranchCashDayClosingEntity, event: OutboxEntity) {
         require(closing.businessDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")))
         require(closing.openingCashPoisha >= 0 && closing.countedClosingPoisha >= 0)
         require(closing.loanCollectionsPoisha >= 0 && closing.savingsDepositsPoisha >= 0 &&
@@ -538,7 +538,11 @@ interface LoanDao {
         )
         require(expected == closing.expectedClosingPoisha)
         require(Math.subtractExact(closing.countedClosingPoisha, expected) == closing.variancePoisha)
+        require(event.organizationId == closing.organizationId &&
+            event.aggregateType == "BRANCH_CASH_DAY_CLOSING" &&
+            event.aggregateId == closing.id && event.eventType == "CASH_DAY_CLOSED")
         insertCashDayClosing(closing)
+        insertOutbox(event)
     }
     @Query("SELECT * FROM loan_products WHERE organizationId = :organizationId ORDER BY code")
     fun observeProducts(organizationId: String): Flow<List<LoanProductEntity>>
