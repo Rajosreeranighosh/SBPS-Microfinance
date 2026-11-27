@@ -616,12 +616,6 @@ interface LoanDao {
     ) {
         require(repayment.amountPoisha > 0) { "Repayment must be positive" }
         require(repayment.idempotencyKey.isNotBlank()) { "Idempotency key is required" }
-        require(event.organizationId == repayment.organizationId &&
-            event.aggregateType == "LOAN_REPAYMENT" &&
-            event.aggregateId == repayment.id &&
-            event.eventType == "REPAYMENT_POSTED") {
-            "Outbox event does not match the repayment scope and identity"
-        }
         val duplicate = repaymentByIdempotencyKey(repayment.organizationId, repayment.idempotencyKey)
         if (duplicate != null) {
             require(duplicate.loanId == repayment.loanId &&
@@ -646,6 +640,12 @@ interface LoanDao {
             return
         }
 
+        require(event.organizationId == repayment.organizationId &&
+            event.aggregateType == "LOAN_REPAYMENT" &&
+            event.aggregateId == repayment.id &&
+            event.eventType == "REPAYMENT_POSTED") {
+            "Outbox event does not match the repayment scope and identity"
+        }
         val loan = loanById(repayment.loanId) ?: error("Loan not found")
         require(loan.organizationId == repayment.organizationId &&
             loan.branchId == repayment.branchId && loan.memberId == repayment.memberId) {
