@@ -148,7 +148,7 @@ internal fun AccountingMappingsScreen(bengali: Boolean, onBack: () -> Unit) {
             message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
             Text(
                 if (bengali) "সতর্কতা: খাত সংযোগ সংরক্ষিত হলেও লেনদেনগুলো এখনো স্বয়ংক্রিয়ভাবে জার্নালে পোস্ট হয় না।"
-                else "Note: Saving mappings does not yet automatically post operational transactions to the journal.",
+                else "Note: Configured mappings enable automatic journal posting for loan disbursements, allocated loan repayments, savings deposits/withdrawals, and branch expenses. Other cash/bank movements are not yet journal-integrated.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
