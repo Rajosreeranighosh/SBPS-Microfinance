@@ -687,6 +687,12 @@ interface LoanDao {
     @Query("SELECT * FROM branch_cash_transfers WHERE organizationId = :organizationId AND destinationBranchId = :branchId AND status = 'PENDING' ORDER BY createdAtEpochMs")
     fun observePendingIncomingTransfers(organizationId: String, branchId: String): Flow<List<BranchCashTransferEntity>>
 
+    @Query("SELECT * FROM branch_cash_transfers WHERE organizationId = :organizationId AND sourceBranchId = :branchId AND status = 'PENDING' ORDER BY createdAtEpochMs")
+    fun observePendingOutgoingTransfers(organizationId: String, branchId: String): Flow<List<BranchCashTransferEntity>>
+
+    @Query("UPDATE branch_cash_transfers SET status = 'CANCELLED' WHERE organizationId = :organizationId AND id = :transferId AND status = 'PENDING' AND sourceBranchId = :sourceBranchId")
+    suspend fun markBranchCashTransferCancelled(organizationId: String, transferId: String, sourceBranchId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertBranchCashTransfer(transfer: BranchCashTransferEntity)
 
@@ -731,6 +737,55 @@ interface LoanDao {
         )
         insertCashMovement(source)
         insertBranchCashTransfer(transfer)
+        insertOutbox(event)
+    }
+
+    @Transaction
+    suspend fun cancelPendingCashTransfer(
+        organizationId: String,
+        transferId: String,
+        cancellingBranchId: String,
+        reversal: BranchCashMovementEntity,
+        event: OutboxEntity
+    ) {
+        val transfer = branchCashTransfer(organizationId, transferId)
+            ?: error("Transfer not found")
+        require(transfer.status == "PENDING") { "Only pending transfers can be cancelled" }
+        require(transfer.sourceBranchId == cancellingBranchId) { "Only the sending branch can cancel this transfer" }
+        require(reversal.organizationId == organizationId &&
+            reversal.branchId == transfer.sourceBranchId &&
+            reversal.movementType == "TRANSFER_CANCEL" &&
+            reversal.amountPoisha == transfer.amountPoisha &&
+            reversal.referenceNumber == transfer.id &&
+            reversal.idempotencyKey == "${transfer.id}:CANCEL") {
+            "Transfer cancellation reversal does not match the original transfer"
+        }
+        require(event.organizationId == organizationId &&
+            event.aggregateType == "BRANCH_CASH_TRANSFER" &&
+            event.aggregateId == transfer.id &&
+            event.eventType == "CASH_TRANSFER_CANCELLED") { "Cancellation outbox scope mismatch" }
+        require(cashMovementByIdempotencyKey(organizationId, reversal.idempotencyKey) == null) {
+            "Transfer cancellation has already been recorded"
+        }
+        postOperationalJournal(
+            organizationId = organizationId,
+            branchId = transfer.sourceBranchId,
+            occurredAtEpochMs = reversal.occurredAtEpochMs,
+            reference = transfer.id,
+            narration = "Cancel transfer: ${transfer.description}",
+            idempotencyKey = "operational:TRANSFER_CANCEL:${transfer.id}",
+            sourceType = "TRANSFER_CANCEL",
+            sourceId = reversal.id,
+            requiredRoles = listOf("CASH_OR_BANK", "INTER_BRANCH_RECEIVABLE"),
+            postings = listOf(
+                Triple("CASH_OR_BANK", transfer.amountPoisha, 0L),
+                Triple("INTER_BRANCH_RECEIVABLE", 0L, transfer.amountPoisha)
+            )
+        )
+        insertCashMovement(reversal)
+        check(markBranchCashTransferCancelled(organizationId, transfer.id, cancellingBranchId) == 1) {
+            "Transfer status changed; refresh and retry"
+        }
         insertOutbox(event)
     }
 
