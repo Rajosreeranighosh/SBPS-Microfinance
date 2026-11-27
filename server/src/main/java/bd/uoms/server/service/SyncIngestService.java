@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
@@ -69,7 +70,7 @@ public class SyncIngestService {
                 """,
                 event.organizationId(), event.eventId(), event.deviceId(), event.branchId(),
                 event.aggregateType(), event.aggregateId(), event.eventType(), event.schemaVersion(),
-                writeJson(event.payload()), hash, event.occurredAt());
+                writeJson(event.payload()), hash, Timestamp.from(event.occurredAt()));
 
             if (inserted == 0) {
                 byte[] existing = jdbc.queryForObject(
@@ -84,6 +85,12 @@ public class SyncIngestService {
                         VALUES (?,?,?,'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH',?)
                         ON CONFLICT (organization_id,event_id,conflict_code) WHERE status='OPEN' DO NOTHING
                         """, event.organizationId(), event.eventId(), event.branchId(), hash);
+                    jdbc.update("""
+                        INSERT INTO server_audit_logs
+                          (organization_id,branch_id,actor_user_id,device_id,action,resource_type,resource_id,correlation_id,details)
+                        VALUES (?,?,?,?,'SYNC_EVENT_CONFLICT','SYNC_EVENT',?,?,?::jsonb)
+                        """, event.organizationId(), event.branchId(), claimUser, event.deviceId(),
+                        event.eventId(), event.eventId(), writeJson(Map.of("conflictCode", "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH")));
                     results.add(new SyncBatchResponse.EventResult(event.eventId(), "CONFLICT", "Event ID reused with different content"));
                 }
                 continue;
