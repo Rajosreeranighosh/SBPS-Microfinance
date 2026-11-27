@@ -53,6 +53,11 @@ private fun UomsApp() {
                 bengali = bengali,
                 onBack = { showMembers = false }
             )
+        } else if (showStructure) {
+            OrganizationStructureScreen(
+                bengali = bengali,
+                onBack = { showStructure = false }
+            )
         } else {
             Scaffold(
                 topBar = {
