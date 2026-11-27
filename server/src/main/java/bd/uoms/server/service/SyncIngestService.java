@@ -173,9 +173,11 @@ public class SyncIngestService {
             if (inserted != 1) {
                 return recordTransferConflict(event, actorUserId, "TRANSFER_ALREADY_EXISTS", "Transfer ID already exists on the server");
             }
+            postTransferJournal(event, sourceBranch, "TRANSFER_INITIATED",
+                "INTER_BRANCH_RECEIVABLE", "CASH_ON_HAND", amount, true);
             jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
                 event.organizationId(), event.eventId());
-            return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer initiated");
+            return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer initiated and source journal posted");
         }
 
         Map<String, Object> transfer;
@@ -208,9 +210,11 @@ public class SyncIngestService {
             if (updated != 1) {
                 return recordTransferConflict(event, actorUserId, "TRANSFER_NOT_RECEIVABLE", "Transfer is no longer pending");
             }
+            postTransferJournal(event, destinationBranch, "TRANSFER_RECEIVED",
+                "CASH_ON_HAND", "INTER_BRANCH_PAYABLE", amount, true);
             jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
                 event.organizationId(), event.eventId());
-            return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer receipt confirmed");
+            return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer receipt confirmed and destination journal posted");
         }
 
         if (!event.branchId().equals(sourceBranch)) {
@@ -224,9 +228,61 @@ public class SyncIngestService {
         if (updated != 1) {
             return recordTransferConflict(event, actorUserId, "TRANSFER_NOT_CANCELLABLE", "Only a pending transfer can be cancelled");
         }
+        postTransferJournal(event, sourceBranch, "TRANSFER_CANCELLED",
+            "CASH_ON_HAND", "INTER_BRANCH_RECEIVABLE", amount, true);
         jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
             event.organizationId(), event.eventId());
-        return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer cancelled");
+        return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Branch transfer cancelled and reversal journal posted");
+    }
+
+    private void postTransferJournal(
+        SyncEventRequest event, UUID branchId, String journalType,
+        String debitAccountCode, String creditAccountCode, long amount, boolean validateBalance
+    ) {
+        if (amount <= 0) throw new IllegalArgumentException("Journal amount must be positive");
+        UUID debitAccount = ensureSystemAccount(event.organizationId(), branchId, debitAccountCode);
+        UUID creditAccount = ensureSystemAccount(event.organizationId(), branchId, creditAccountCode);
+        UUID journalId = jdbc.queryForObject("""
+            INSERT INTO server_journal_entries
+              (organization_id,branch_id,event_id,journal_type,narration,occurred_at)
+            VALUES (?,?,?,?,?,?) RETURNING id
+            """, UUID.class, event.organizationId(), branchId, event.eventId(), journalType,
+            event.payload().path("description").asText("Inter-branch cash transfer"), Timestamp.from(event.occurredAt()));
+        jdbc.update("""
+            INSERT INTO server_journal_lines
+              (organization_id,journal_entry_id,account_id,debit_paisa,credit_paisa)
+            VALUES (?,?,?, ?,0),(?,?,?,0,?)
+            """, event.organizationId(), journalId, debitAccount, amount,
+            event.organizationId(), journalId, creditAccount, amount);
+        if (validateBalance) {
+            Boolean balanced = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(debit_paisa),0)=COALESCE(SUM(credit_paisa),0)
+                FROM server_journal_lines WHERE organization_id=? AND journal_entry_id=?
+                """, Boolean.class, event.organizationId(), journalId);
+            if (!Boolean.TRUE.equals(balanced)) {
+                throw new IllegalStateException("Server journal is not balanced");
+            }
+        }
+    }
+
+    private UUID ensureSystemAccount(UUID organizationId, UUID branchId, String code) {
+        String name = switch (code) {
+            case "CASH_ON_HAND" -> "Cash on hand";
+            case "INTER_BRANCH_RECEIVABLE" -> "Inter-branch receivable";
+            case "INTER_BRANCH_PAYABLE" -> "Inter-branch payable";
+            default -> throw new IllegalArgumentException("Unsupported system account code");
+        };
+        String accountClass = "INTER_BRANCH_PAYABLE".equals(code) ? "LIABILITY" : "ASSET";
+        jdbc.update("""
+            INSERT INTO server_ledger_accounts
+              (organization_id,branch_id,account_code,account_name,account_class,is_system)
+            VALUES (?,?,?,?,?,TRUE)
+            ON CONFLICT (organization_id,branch_id,account_code) DO NOTHING
+            """, organizationId, branchId, code, name, accountClass);
+        return jdbc.queryForObject("""
+            SELECT id FROM server_ledger_accounts
+            WHERE organization_id=? AND branch_id=? AND account_code=? AND is_active=TRUE
+            """, UUID.class, organizationId, branchId, code);
     }
 
     private SyncBatchResponse.EventResult recordTransferConflict(
