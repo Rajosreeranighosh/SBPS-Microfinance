@@ -1179,6 +1179,10 @@ private fun LoanCollectionsPanel(
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var selectedReceipt by remember { mutableStateOf<LoanRepaymentEntity?>(null) }
+    var isPostingCollection by remember { mutableStateOf(false) }
+    var pendingRepaymentId by remember { mutableStateOf<String?>(null) }
+    var pendingIdempotencyKey by remember { mutableStateOf<String?>(null) }
+    var pendingReceiptNumber by remember { mutableStateOf<String?>(null) }
     var receiptAllocations by remember { mutableStateOf<List<LoanRepaymentAllocationEntity>>(emptyList()) }
     LaunchedEffect(selectedReceipt?.id) {
         receiptAllocations = selectedReceipt?.let { receipt -> dao.allocationsForRepayment(receipt.id) }.orEmpty()
@@ -1347,7 +1351,8 @@ private fun LoanCollectionsPanel(
                     policyConfirmed && (!allowAdvance || advanceConfirmed)
                 Button(
                     onClick = {
-                        scope.launch {
+                        if (!isPostingCollection) scope.launch {
+                            isPostingCollection = true
                             try {
                                 val loan = selectedLoan ?: throw IllegalStateException("Select a loan")
                                 val chosenPlan = plan ?: throw IllegalStateException("Create a collection preview first")
@@ -1355,8 +1360,8 @@ private fun LoanCollectionsPanel(
                                     "Collection must exactly match supported installment balances; unapplied cash is not supported"
                                 }
                                 val collectionAmount = amountPoisha ?: throw IllegalArgumentException("Enter a valid amount")
-                                val repaymentId = UUID.randomUUID().toString()
-                                val idempotencyKey = UUID.randomUUID().toString()
+                                val repaymentId = pendingRepaymentId ?: UUID.randomUUID().toString().also { pendingRepaymentId = it }
+                                val idempotencyKey = pendingIdempotencyKey ?: UUID.randomUUID().toString().also { pendingIdempotencyKey = it }
                                 val occurredAt = collectionAt
                                 val principalTotal = chosenPlan.allocations.fold(0L) { total, item ->
                                     Math.addExact(total, item.principalPoisha)
@@ -1364,7 +1369,7 @@ private fun LoanCollectionsPanel(
                                 val receiptDate = java.time.Instant.ofEpochMilli(occurredAt)
                                     .atZone(ZoneId.of("Asia/Dhaka"))
                                     .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"))
-                                val receiptNumber = "UOMS-$receiptDate-${UUID.randomUUID().toString().take(8).uppercase()}"
+                                val receiptNumber = pendingReceiptNumber ?: "UOMS-$receiptDate-${UUID.randomUUID().toString().take(8).uppercase()}".also { pendingReceiptNumber = it }
                                 val repayment = LoanRepaymentEntity(
                                     id = repaymentId,
                                     receiptNumber = receiptNumber,
@@ -1404,14 +1409,19 @@ private fun LoanCollectionsPanel(
                                 dao.postAllocatedRepayment(repayment, rows, allowAdvance, event)
                                 amountText = ""
                                 showPreview = false
+                                pendingRepaymentId = null
+                                pendingIdempotencyKey = null
+                                pendingReceiptNumber = null
                                 error = null
                                 notice = if (bengali) "আদায় সংরক্ষিত। রসিদ নম্বর: $receiptNumber" else "Collection saved. Receipt: $receiptNumber"
                             } catch (exception: Exception) {
                                 error = exception.message ?: if (bengali) "আদায় সংরক্ষণ হয়নি।" else "Collection was not saved."
+                            } finally {
+                                isPostingCollection = false
                             }
                         }
                     },
-                    enabled = canPost,
+                    enabled = canPost && !isPostingCollection,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (bengali) "আদায় নিশ্চিত ও সংরক্ষণ" else "Confirm and save collection") }
             }
