@@ -1,6 +1,8 @@
 server:
   port: ${SERVER_PORT:8080}
 spring:
+  flyway:
+    locations: filesystem:../database/migrations
   application:
     name: uoms-sync-server
   datasource:
