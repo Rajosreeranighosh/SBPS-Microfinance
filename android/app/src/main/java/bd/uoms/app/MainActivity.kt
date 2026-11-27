@@ -1,6 +1,11 @@
 package bd.uoms.app
 
 import android.os.Bundle
+import android.content.Context
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.content.Intent
 import org.json.JSONObject
 import androidx.activity.ComponentActivity
@@ -47,6 +52,45 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 import java.util.UUID
+
+
+private fun escapeReceiptHtml(value: String): String =
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&#39;")
+
+private fun printReceipt(context: Context, title: String, receiptText: String) {
+    val webView = WebView(context)
+    webView.settings.javaScriptEnabled = false
+    webView.webViewClient = object : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String) {
+            val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
+            val adapter = view.createPrintDocumentAdapter(title)
+            printManager.print(
+                title,
+                adapter,
+                PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .build()
+            )
+        }
+    }
+    val html = """
+        <!doctype html>
+        <html><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>
+          body { font-family: sans-serif; padding: 28px; color: #111; }
+          h2 { text-align: center; margin-bottom: 28px; }
+          pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 16px/1.7 sans-serif; }
+          .line { border-top: 1px solid #888; margin-top: 28px; padding-top: 10px; }
+        </style></head><body>
+        <h2>UOMS • Collection Receipt</h2>
+        <pre>${escapeReceiptHtml(receiptText)}</pre>
+        <div class="line">Authorized signature / অনুমোদিত স্বাক্ষর</div>
+        </body></html>
+    """.trimIndent()
+    webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1431,8 +1475,13 @@ private fun LoanCollectionsPanel(
                         }) { Text(if (bengali) "শেয়ার" else "Share") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { selectedReceipt = null }) {
-                            Text(if (bengali) "বন্ধ" else "Close")
+                        Row {
+                            TextButton(onClick = {
+                                printReceipt(context, "UOMS-${receipt.receiptNumber}", receiptText)
+                            }) { Text(if (bengali) "প্রিন্ট" else "Print") }
+                            TextButton(onClick = { selectedReceipt = null }) {
+                                Text(if (bengali) "বন্ধ" else "Close")
+                            }
                         }
                     }
                 )
