@@ -15,6 +15,14 @@ public class SyncController {
 
     public SyncController(SyncIngestService service) { this.service = service; }
 
+    @GetMapping("/transfers")
+    public ResponseEntity<BranchTransferSnapshotResponse> transfers(
+        @AuthenticationPrincipal Jwt jwt,
+        @RequestParam UUID branchId
+    ) {
+        return ResponseEntity.ok(service.branchTransfers(jwt, branchId));
+    }
+
     @GetMapping("/changes")
     public ResponseEntity<SyncChangeResponse> changes(
         @AuthenticationPrincipal Jwt jwt,
