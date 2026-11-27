@@ -48,9 +48,12 @@ public class SyncIngestService {
                 SELECT EXISTS (
                   SELECT 1
                   FROM registered_devices d
+                  JOIN app_users u ON u.organization_id=d.organization_id AND u.id=d.user_id
                   JOIN user_branch_roles r
                     ON r.organization_id=d.organization_id AND r.user_id=d.user_id
+                  JOIN branches b ON b.organization_id=r.organization_id AND b.id=r.branch_id
                   WHERE d.id=? AND d.organization_id=? AND d.user_id=? AND d.status='ACTIVE'
+                    AND u.status='ACTIVE' AND b.status='ACTIVE'
                     AND r.organization_id=? AND r.user_id=? AND r.branch_id=?
                 )
                 """, Boolean.class, claimDevice, claimOrg, claimUser, claimOrg, claimUser, event.branchId());
@@ -261,8 +264,9 @@ public class SyncIngestService {
               SELECT 1 FROM registered_devices d
               JOIN app_users u ON u.id=d.user_id AND u.organization_id=d.organization_id
               JOIN user_branch_roles r ON r.organization_id=d.organization_id AND r.user_id=d.user_id
+              JOIN branches b ON b.organization_id=r.organization_id AND b.id=r.branch_id
               WHERE d.id=? AND d.organization_id=? AND d.user_id=? AND d.status='ACTIVE'
-                AND u.status='ACTIVE' AND r.branch_id=?
+                AND u.status='ACTIVE' AND b.status='ACTIVE' AND r.branch_id=?
             )
             """, Boolean.class, device, org, user, branchId);
         if (!Boolean.TRUE.equals(authorized)) {
@@ -365,8 +369,9 @@ public class SyncIngestService {
               SELECT 1 FROM registered_devices d
               JOIN app_users u ON u.id=d.user_id AND u.organization_id=d.organization_id
               JOIN user_branch_roles r ON r.organization_id=d.organization_id AND r.user_id=d.user_id
+              JOIN branches b ON b.organization_id=r.organization_id AND b.id=r.branch_id
               WHERE d.id=? AND d.organization_id=? AND d.user_id=? AND d.status='ACTIVE'
-                AND u.status='ACTIVE' AND r.branch_id=?
+                AND u.status='ACTIVE' AND b.status='ACTIVE' AND r.branch_id=?
             )
             """, Boolean.class, device, org, user, branchId);
         if (!Boolean.TRUE.equals(authorized)) {
