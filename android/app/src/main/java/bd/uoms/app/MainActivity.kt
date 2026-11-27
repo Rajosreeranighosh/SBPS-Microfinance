@@ -1272,7 +1272,7 @@ private fun LoanCollectionsPanel(
             }
             OutlinedTextField(
                 value = amountText,
-                onValueChange = { amountText = it; showPreview = false; previewAtEpochMs = null; error = null },
+                onValueChange = { amountText = it; showPreview = false; previewAtEpochMs = null; pendingRepaymentId = null; pendingIdempotencyKey = null; pendingReceiptNumber = null; error = null },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text(if (bengali) "আদায়ের পরিমাণ (BDT) *" else "Collection amount (BDT) *") }
