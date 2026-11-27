@@ -80,6 +80,38 @@ data class BalanceSheetReport(
     val isBalanced: Boolean
 )
 
+
+data class InterBranchTransferMovement(val transferId: String?, val branchId: String, val movementType: String, val amountPoisha: Long, val occurredAtEpochMs: Long)
+enum class InterBranchTransferStatus { MATCHED, MISSING_OUT, MISSING_IN, AMOUNT_MISMATCH, DUPLICATE }
+data class InterBranchTransferRow(val transferId: String, val sourceBranchId: String?, val destinationBranchId: String?, val sentPoisha: Long, val receivedPoisha: Long, val status: InterBranchTransferStatus)
+data class InterBranchReconciliationReport(val rows: List<InterBranchTransferRow>, val totalSentPoisha: Long, val totalReceivedPoisha: Long, val outstandingPoisha: Long, val matchedCount: Int, val exceptionCount: Int)
+
+object InterBranchTransferReconciliation {
+    fun calculate(movements: List<InterBranchTransferMovement>): InterBranchReconciliationReport {
+        require(movements.all { it.amountPoisha > 0L }) { "Transfer amounts must be positive" }
+        val groups = movements.groupBy { it.transferId?.takeIf(String::isNotBlank) ?: "UNREFERENCED:${it.branchId}:${it.occurredAtEpochMs}" }
+        val rows = groups.map { (id, items) ->
+            val outs = items.filter { it.movementType == "TRANSFER_OUT" }
+            val ins = items.filter { it.movementType == "TRANSFER_IN" }
+            require(outs.size + ins.size == items.size) { "Unsupported transfer movement type" }
+            val status = when {
+                outs.size > 1 || ins.size > 1 -> InterBranchTransferStatus.DUPLICATE
+                outs.isEmpty() -> InterBranchTransferStatus.MISSING_OUT
+                ins.isEmpty() -> InterBranchTransferStatus.MISSING_IN
+                outs.single().amountPoisha != ins.single().amountPoisha -> InterBranchTransferStatus.AMOUNT_MISMATCH
+                else -> InterBranchTransferStatus.MATCHED
+            }
+            InterBranchTransferRow(id, outs.firstOrNull()?.branchId, ins.firstOrNull()?.branchId,
+                outs.fold(0L) { sum, item -> Math.addExact(sum, item.amountPoisha) },
+                ins.fold(0L) { sum, item -> Math.addExact(sum, item.amountPoisha) }, status)
+        }.sortedWith(compareBy<InterBranchTransferRow> { it.status == InterBranchTransferStatus.MATCHED }.thenBy { it.transferId })
+        val sent = rows.fold(0L) { sum, row -> Math.addExact(sum, row.sentPoisha) }
+        val received = rows.fold(0L) { sum, row -> Math.addExact(sum, row.receivedPoisha) }
+        val matched = rows.count { it.status == InterBranchTransferStatus.MATCHED }
+        return InterBranchReconciliationReport(rows, sent, received, Math.subtractExact(sent, received), matched, rows.size - matched)
+    }
+}
+
 /**
  * Read-only reports over immutable, already-posted double-entry journal entries.
  * The caller must scope entries to one organization/branch and exclude drafts/reversals
