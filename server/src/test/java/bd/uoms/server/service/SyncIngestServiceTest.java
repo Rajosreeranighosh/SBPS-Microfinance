@@ -70,7 +70,10 @@ class SyncIngestServiceTest {
         UUID destination = UUID.randomUUID();
         UUID transferId = UUID.randomUUID();
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-            .thenReturn(true, true, true);
+            .thenReturn(true, true, true, true, true);
+        when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
+            .thenReturn(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
         when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(
             java.util.Map.of("source_branch_id", source, "destination_branch_id", destination, "amount_paisa", 15000L));
