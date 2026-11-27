@@ -27,7 +27,7 @@ class SyncIngestServiceTest {
         UUID user = UUID.randomUUID();
         UUID device = UUID.randomUUID();
         UUID branch = UUID.randomUUID();
-        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(true);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(true, true);
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
 
         SyncEventRequest event = new SyncEventRequest(
