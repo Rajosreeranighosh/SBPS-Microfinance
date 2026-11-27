@@ -510,7 +510,9 @@ data class BranchCashMovementSummary(
     val savingsWithdrawalsPoisha: Long,
     val expensesPoisha: Long,
     val bankDepositsPoisha: Long,
-    val bankWithdrawalsPoisha: Long
+    val bankWithdrawalsPoisha: Long,
+    val transferInsPoisha: Long,
+    val transferOutsPoisha: Long
 )
 
 data class FieldOfficerCollectionSummary(
@@ -554,7 +556,17 @@ interface LoanDao {
             WHERE organizationId = :organizationId AND branchId = :branchId
               AND movementType = 'BANK_WITHDRAWAL'
               AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
-              AS bankWithdrawalsPoisha
+              AS bankWithdrawalsPoisha,
+          COALESCE((SELECT SUM(amountPoisha) FROM branch_cash_movements
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND movementType = 'TRANSFER_IN'
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS transferInsPoisha,
+          COALESCE((SELECT SUM(amountPoisha) FROM branch_cash_movements
+            WHERE organizationId = :organizationId AND branchId = :branchId
+              AND movementType = 'TRANSFER_OUT'
+              AND occurredAtEpochMs >= :startEpochMs AND occurredAtEpochMs < :endEpochMs), 0)
+              AS transferOutsPoisha
     """)
     fun observeBranchCashMovements(
         organizationId: String, branchId: String, startEpochMs: Long, endEpochMs: Long
@@ -570,6 +582,37 @@ interface LoanDao {
 
     @Query("SELECT * FROM branch_cash_movements WHERE organizationId = :organizationId AND idempotencyKey = :key LIMIT 1")
     suspend fun cashMovementByIdempotencyKey(organizationId: String, key: String): BranchCashMovementEntity?
+
+    @Transaction
+    suspend fun postCashTransfer(
+        transferId: String,
+        source: BranchCashMovementEntity,
+        destination: BranchCashMovementEntity,
+        event: OutboxEntity
+    ) {
+        require(source.organizationId == destination.organizationId &&
+            source.branchId != destination.branchId) { "Transfer branches must be different within one organization" }
+        require(source.movementType == "TRANSFER_OUT" && destination.movementType == "TRANSFER_IN")
+        require(source.amountPoisha > 0 && source.amountPoisha == destination.amountPoisha)
+        require(source.description.isNotBlank() && source.idempotencyKey == "$transferId:OUT" &&
+            destination.idempotencyKey == "$transferId:IN")
+        require(source.referenceNumber == transferId && destination.referenceNumber == transferId)
+        require(source.occurredAtEpochMs == destination.occurredAtEpochMs)
+        require(event.organizationId == source.organizationId &&
+            event.aggregateType == "BRANCH_CASH_TRANSFER" && event.aggregateId == transferId &&
+            event.eventType == "CASH_TRANSFER_POSTED") { "Transfer outbox scope mismatch" }
+        val previousOut = cashMovementByIdempotencyKey(source.organizationId, source.idempotencyKey)
+        val previousIn = cashMovementByIdempotencyKey(destination.organizationId, destination.idempotencyKey)
+        if (previousOut != null || previousIn != null) {
+            require(previousOut == source && previousIn == destination) {
+                "Transfer idempotency key was already used for a different transfer"
+            }
+            return
+        }
+        insertCashMovement(source)
+        insertCashMovement(destination)
+        insertOutbox(event)
+    }
 
     @Transaction
     suspend fun postCashMovement(movement: BranchCashMovementEntity, event: OutboxEntity) {
