@@ -2292,6 +2292,11 @@ private fun MemberKycEditorDialog(
 private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SyncCredentialsStore(context) }
+    val outboxDao = remember { LocalDatabase.get(context).outboxDao() }
+    val pendingCount by outboxDao.observePendingCount().collectAsState(initial = 0)
+    val syncedCount by outboxDao.observeSyncedCount().collectAsState(initial = 0)
+    val conflictCount by outboxDao.observeConflictCount().collectAsState(initial = 0)
+    val rejectedCount by outboxDao.observeRejectedCount().collectAsState(initial = 0)
     val existing = remember { store.load() }
     var baseUrl by remember { mutableStateOf(existing?.baseUrl ?: "") }
     var organizationId by remember { mutableStateOf(existing?.organizationId ?: "") }
@@ -2323,6 +2328,21 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
                 else "Obtain the HTTPS API URL, UUIDs and a short-lived access token from your administrator.",
                 style = MaterialTheme.typography.bodyMedium
             )
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (bengali) "সিঙ্ক অবস্থা" else "Synchronization status", style = MaterialTheme.typography.titleMedium)
+                    Text(if (bengali) "অপেক্ষমাণ: $pendingCount • সম্পন্ন: $syncedCount" else "Pending: $pendingCount • Synced: $syncedCount")
+                    Text(if (bengali) "দ্বন্দ্ব: $conflictCount • প্রত্যাখ্যাত: $rejectedCount" else "Conflicts: $conflictCount • Rejected: $rejectedCount")
+                    if (conflictCount + rejectedCount > 0) {
+                        Text(
+                            if (bengali) "দ্বন্দ্ব বা প্রত্যাখ্যাত ইভেন্ট সমাধান না হওয়া পর্যন্ত পুনরায় পাঠানো হবে না।"
+                            else "Conflicted or rejected events are held for review and will not be resent automatically.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
             OutlinedTextField(baseUrl, { baseUrl = it }, Modifier.fillMaxWidth(), label = { Text("HTTPS API URL") }, singleLine = true)
             OutlinedTextField(organizationId, { organizationId = it }, Modifier.fillMaxWidth(), label = { Text("Organization UUID") }, singleLine = true)
             OutlinedTextField(branchId, { branchId = it }, Modifier.fillMaxWidth(), label = { Text("Branch UUID") }, singleLine = true)
