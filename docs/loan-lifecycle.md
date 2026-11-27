@@ -9,7 +9,7 @@ The Android Room database currently models:
 - Disbursed loans with principal, outstanding principal, installment amount, term, and lifecycle status.
 - Installments with due date, aggregate due/paid amounts, and separate principal/interest due/paid components for schedules created under schema v5. Legacy v4 rows retain NULL component fields because their historical principal/interest split cannot be inferred safely.
 - Repayments with an idempotency key and resulting outstanding principal.
-- Schema v6 introduces persisted principal/interest allocation rows linked to each repayment and installment. This is storage only; allocation rows are not yet posted by the repayment DAO.
+- Schema v6 introduces persisted principal/interest allocation rows linked to each repayment and installment. The new `postAllocatedRepayment` DAO transaction stores these rows together with installment balances, loan outstanding, repayment, and outbox event.
 - Outbox events written in the same Room transaction as the local business operation.
 
 The DAO enforces positive amounts, organization/branch/member scope consistency, application review state, approval not exceeding requested principal, and repayment not exceeding the current outstanding balance. Loan balance updates use an optimistic conditional update inside a database transaction.
@@ -27,9 +27,9 @@ This is a development foundation, not a production microfinance ledger.
 - The Room disbursement DAO now checks approved principal equality, organization/branch scope, sequential installment numbers, and strictly increasing due dates before saving a loan schedule.
 - Disbursement journal posting is still not implemented.
 - Schema v5 adds nullable principal/interest component fields to installment rows. Newly generated schedules populate all four component balances; migrated legacy rows remain unclassified until reconciled from authoritative records.
-- A pure repayment-allocation preview planner now exists. It requires an explicit component-priority policy, allocates only against installments due by the collection timestamp, and refuses legacy rows whose component balances are unknown. It is not connected to the Room repayment transaction or collection UI; do not treat a preview as a posted repayment.
+- A pure repayment-allocation preview planner now exists. It requires an explicit component-priority policy, allocates only against installments due by the collection timestamp, and refuses legacy rows whose component balances are unknown. The Room posting method now accepts explicit allocation rows; the preview-to-posting integration and collection UI remain incomplete.
 - Installment allocation, partial-payment allocation, overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
-- A repayment currently changes the loan outstanding principal, but it is not yet allocated across installment principal, interest, fees, or penalties.
+- The new allocated repayment DAO requires exact allocation of the collected amount to due installment principal/interest components. Fees, penalties, unapplied cash, and prepayments are deliberately rejected/not supported.
 - No double-entry accounting journal is posted for disbursement or collection.
 - Offline outbox events are persisted, but authenticated server synchronization, server-side idempotency, conflict resolution, and audit review are not yet implemented.
 - Local organization and branch IDs are demo constants. They must be replaced with authenticated organization/branch context before production.
@@ -39,7 +39,7 @@ This is a development foundation, not a production microfinance ledger.
 1. Define and approve the institution's loan calculation policy: flat vs reducing balance, day-count convention, rounding, payment frequency, first due date, grace period, fees, and early/late payment treatment.
 2. Implement deterministic schedule calculation with decimal-safe arithmetic and unit tests against approved examples.
 3. Implement disbursement with schedule persistence and balanced accounting journal entries.
-4. Obtain formal approval for component priority, oldest-due ordering, future-installment prepayments, fees, and penalties. Then persist allocation rows and update installment/loan balances atomically in one idempotent Room transaction.
+4. Obtain formal approval for component priority and oldest-due ordering; integrate the explicit-policy preview with the allocated Room transaction. Future-installment prepayments, fees, and penalties remain unsupported until separately designed and approved.
 5. Add reversals and correction workflows without editing posted financial records.
 6. Add server APIs with authorization, tenant/branch validation, idempotency, immutable audit trail, and reconciliation.
 7. Add migration tests, backup/restore tests, offline/online conflict tests, and financial invariant tests.
