@@ -139,7 +139,7 @@ class LoanRepaymentTransactionTest {
             "installment-1", "org-1", "branch-1", "loan-1"
         )!!.status)
         assertEquals(1, dao.observeRepayments("loan-1").let { flow ->
-            kotlinx.coroutines.flow.first(flow).size
+            flow.first().size
         })
         assertEquals(1, dao.allocationsForRepayment("repayment-1").size)
         assertEquals(1, database.outboxDao().pending().size)
@@ -153,7 +153,7 @@ class LoanRepaymentTransactionTest {
             event(id = "retry-event")
         )
 
-        assertEquals(1, kotlinx.coroutines.flow.first(dao.observeRepayments("loan-1")).size)
+        assertEquals(1, dao.observeRepayments("loan-1").first().size)
         assertEquals(1, dao.allocationsForRepayment("repayment-1").size)
         assertEquals(0L, dao.loanById("loan-1")!!.outstandingPoisha)
         assertEquals(1, database.outboxDao().pending().size)
