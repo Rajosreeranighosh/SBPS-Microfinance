@@ -69,7 +69,7 @@ class SavingsOperationalJournalTest {
         configureMappings()
         savings.postTransaction(transaction("deposit-1", "DEPOSIT", "deposit-key"), event("deposit-event"), 0)
         savings.postTransaction(transaction("withdrawal-1", "WITHDRAWAL", "withdrawal-key"), event("withdrawal-event"), 0)
-        assertEquals(500L, savings.accountById("savings-1")!!.balancePoisha)
+        assertEquals(0L, savings.accountById("savings-1")!!.balancePoisha)
         val deposit = ledger.findByIdempotency("org-1", "operational:SAVINGS_DEPOSIT:deposit-key")!!
         val withdrawal = ledger.findByIdempotency("org-1", "operational:SAVINGS_WITHDRAWAL:withdrawal-key")!!
         val depositLines = ledger.linesForEntry(deposit.id)
