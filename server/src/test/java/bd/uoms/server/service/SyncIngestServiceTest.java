@@ -32,8 +32,8 @@ class SyncIngestServiceTest {
 
         SyncEventRequest event = new SyncEventRequest(
             UUID.randomUUID(), device, org, branch, "LOAN_REPAYMENT",
-            UUID.randomUUID(), "LOAN_REPAYMENT_RECORDED", 1, Instant.now(),
-            new ObjectMapper().readTree("{\"amountPoisha\":25000}")
+            UUID.randomUUID(), "REPAYMENT_POSTED", 1, Instant.now(),
+            new ObjectMapper().readTree("{\"repaymentId\":\"00000000-0000-0000-0000-000000000001\",\"receiptNumber\":\"R-1\",\"loanId\":\"00000000-0000-0000-0000-000000000002\",\"amountPoisha\":25000,\"idempotencyKey\":\"K-1\"}")
         );
 
         SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
