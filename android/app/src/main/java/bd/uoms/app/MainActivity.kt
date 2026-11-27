@@ -2087,7 +2087,11 @@ private fun ChartOfAccountsScreen(bengali: Boolean, onBack: () -> Unit) {
                     code = code.trim(), nameBn = nameBn.trim(), nameEn = nameEn.trim(), accountClass = accountClass,
                     normalSide = normalSide, isCashOrBank = cashBank)
                 val event = OutboxEntity(id = UUID.randomUUID().toString(), organizationId = LOCAL_ORGANIZATION_ID,
-                    aggregateType = "ACCOUNT_HEAD", aggregateId = id, eventType = "ACCOUNT_HEAD_CREATED", payloadJson = "{}")
+                    aggregateType = "ACCOUNT_HEAD", aggregateId = id, eventType = "ACCOUNT_HEAD_CREATED",
+                    payloadJson = JSONObject().put("id", head.id).put("code", head.code)
+                        .put("nameBn", head.nameBn).put("nameEn", head.nameEn)
+                        .put("accountClass", head.accountClass).put("normalSide", head.normalSide)
+                        .put("isCashOrBank", head.isCashOrBank).toString())
                 scope.launch {
                     try { db.generalLedgerDao().createAccountHead(head, event); code = ""; nameBn = ""; nameEn = ""; cashBank = false }
                     catch (e: Exception) { error = if (bengali) "সংরক্ষণ হয়নি: কোডটি আগে ব্যবহৃত হতে পারে।" else "Save failed: the code may already exist." }
