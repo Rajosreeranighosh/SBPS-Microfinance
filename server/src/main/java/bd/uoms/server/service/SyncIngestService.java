@@ -134,7 +134,121 @@ public class SyncIngestService {
         return new SyncBatchResponse(results);
     }
 
+    private SyncBatchResponse.EventResult applyLoanDisbursement(SyncEventRequest event, UUID actorUserId) {
+        var p = event.payload();
+        UUID loanId;
+        UUID applicationId;
+        long principal;
+        long totalInterest;
+        long totalDue;
+        long installmentAmount;
+        String loanNumber;
+        try {
+            loanId = UUID.fromString(p.path("loanId").asText());
+            applicationId = UUID.fromString(p.path("applicationId").asText());
+            principal = p.path("principalPoisha").asLong(-1);
+            totalInterest = p.path("totalInterestPoisha").asLong(-1);
+            totalDue = p.path("totalDuePoisha").asLong(-1);
+            installmentAmount = p.path("installmentAmountPoisha").asLong(-1);
+            loanNumber = p.path("loanNumber").asText("");
+            if (!loanId.equals(event.aggregateId()) || principal <= 0 || totalInterest < 0
+                || totalDue != Math.addExact(principal, totalInterest) || installmentAmount <= 0
+                || loanNumber.isBlank() || !p.path("installments").isArray()) throw new IllegalArgumentException();
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_LOAN_DISBURSEMENT", "Loan disbursement payload or schedule totals are invalid");
+        }
+
+        Map<String, Object> application;
+        try {
+            application = jdbc.queryForMap("""
+                SELECT member_id,product_id,branch_id,approved_principal_paisa,status
+                FROM server_loan_applications
+                WHERE organization_id=? AND id=? FOR UPDATE
+                """, event.organizationId(), applicationId);
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "LOAN_APPLICATION_NOT_FOUND", "Approved loan application has not synchronized");
+        }
+        UUID memberId = (UUID) application.get("member_id");
+        UUID productId = (UUID) application.get("product_id");
+        UUID branchId = (UUID) application.get("branch_id");
+        Number approvedAmount = (Number) application.get("approved_principal_paisa");
+        if (!"APPROVED".equals(application.get("status")) || approvedAmount == null
+            || approvedAmount.longValue() != principal || !branchId.equals(event.branchId())) {
+            return recordDomainConflict(event, actorUserId, "LOAN_APPROVAL_MISMATCH", "Disbursement must match an approved application and authorized branch");
+        }
+
+        var schedule = p.path("installments");
+        int count = schedule.size();
+        if (count < 1 || count != p.path("installmentCount").asInt(-1)) {
+            return recordDomainConflict(event, actorUserId, "LOAN_SCHEDULE_COUNT", "Installment schedule count is inconsistent");
+        }
+        record ScheduleRow(UUID id, int number, java.time.Instant dueAt, long dueAmount, long principalDue, long interestDue) {}
+        List<ScheduleRow> rows = new ArrayList<>();
+        Set<UUID> ids = new HashSet<>();
+        long principalSum = 0;
+        long interestSum = 0;
+        try {
+            for (int index = 0; index < count; index++) {
+                var item = schedule.get(index);
+                UUID installmentId = UUID.fromString(item.path("id").asText());
+                int number = item.path("installmentNumber").asInt(-1);
+                long dueAmount = item.path("dueAmountPoisha").asLong(-1);
+                long principalDue = item.path("principalDuePoisha").asLong(-1);
+                long interestDue = item.path("interestDuePoisha").asLong(-1);
+                long dueAt = item.path("dueAtEpochMs").asLong(-1);
+                if (!ids.add(installmentId) || number != index + 1 || dueAmount <= 0
+                    || principalDue < 0 || interestDue < 0 || dueAmount != Math.addExact(principalDue, interestDue)
+                    || dueAt <= 0) throw new IllegalArgumentException();
+                principalSum = Math.addExact(principalSum, principalDue);
+                interestSum = Math.addExact(interestSum, interestDue);
+                rows.add(new ScheduleRow(installmentId, number, java.time.Instant.ofEpochMilli(dueAt),
+                    dueAmount, principalDue, interestDue));
+            }
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_LOAN_SCHEDULE", "Installment schedule contains invalid IDs, dates or amounts");
+        }
+        if (principalSum != principal || interestSum != totalInterest
+            || Math.addExact(principalSum, interestSum) != totalDue) {
+            return recordDomainConflict(event, actorUserId, "LOAN_SCHEDULE_TOTAL_MISMATCH", "Installment components do not reconcile to principal and interest totals");
+        }
+
+        Boolean alreadyDisbursed = jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM server_loans WHERE organization_id=? AND (id=? OR application_id=? OR loan_number=?))
+            """, Boolean.class, event.organizationId(), loanId, applicationId, loanNumber);
+        if (Boolean.TRUE.equals(alreadyDisbursed)) {
+            return recordDomainConflict(event, actorUserId, "LOAN_ALREADY_DISBURSED", "Application or loan number has already been disbursed");
+        }
+        jdbc.update("""
+            INSERT INTO server_loans
+              (organization_id,id,branch_id,member_id,product_id,application_id,disbursement_event_id,
+               loan_number,principal_paisa,installment_amount_paisa,total_interest_paisa,total_due_paisa,
+               outstanding_paisa,disbursed_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, event.organizationId(), loanId, branchId, memberId, productId, applicationId,
+            event.eventId(), loanNumber, principal, installmentAmount, totalInterest, totalDue,
+            totalDue, Timestamp.from(event.occurredAt()));
+        for (ScheduleRow row : rows) {
+            jdbc.update("""
+                INSERT INTO server_loan_installments
+                  (organization_id,id,branch_id,loan_id,installment_number,due_at,due_amount_paisa,
+                   principal_due_paisa,interest_due_paisa)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                """, event.organizationId(), row.id(), branchId, loanId, row.number(),
+                Timestamp.from(row.dueAt()), row.dueAmount(), row.principalDue(), row.interestDue());
+        }
+        postBalancedJournal(event, branchId, "LOAN_DISBURSED",
+            "LOAN_PRINCIPAL_RECEIVABLE", "CASH_ON_HAND", principal, true);
+        jdbc.update("""
+            UPDATE server_loan_applications SET status='DISBURSED'
+            WHERE organization_id=? AND id=? AND status='APPROVED'
+            """, event.organizationId(), applicationId);
+        jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+            event.organizationId(), event.eventId());
+        return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Loan disbursement, installment schedule and balanced journal posted");
+    }
+
     private SyncBatchResponse.EventResult applyFinancialEvent(SyncEventRequest event, UUID actorUserId) {
+        if ("LOAN_DISBURSED".equals(event.eventType())) return applyLoanDisbursement(event, actorUserId);
         if (!Set.of("SAVINGS_DEPOSIT", "SAVINGS_WITHDRAWAL").contains(event.eventType())) return null;
         var p = event.payload();
         UUID transactionId;
@@ -568,6 +682,7 @@ public class SyncIngestService {
             case "INTER_BRANCH_RECEIVABLE" -> "Inter-branch receivable";
             case "INTER_BRANCH_PAYABLE" -> "Inter-branch payable";
             case "SAVINGS_LIABILITY" -> "Member savings liability";
+            case "LOAN_PRINCIPAL_RECEIVABLE" -> "Loan principal receivable";
             default -> throw new IllegalArgumentException("Unsupported system account code");
         };
         String accountClass = Set.of("INTER_BRANCH_PAYABLE", "SAVINGS_LIABILITY").contains(code) ? "LIABILITY" : "ASSET";
