@@ -18,6 +18,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/sync/events").hasAuthority("SCOPE_sync:write")
+                .requestMatchers(HttpMethod.GET, "/api/v1/bootstrap", "/api/v1/sync/changes").hasAuthority("SCOPE_sync:read")
                 .anyRequest().authenticated())
             .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))
             .build();
