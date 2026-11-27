@@ -17,6 +17,7 @@ Java 17 / Spring Boot 3.4 API foundation. Build and run from this directory with
 - Event storage uses (organization_id, event_id) idempotency and SHA-256 hashes over canonicalized envelope/payload JSON.
 - Reusing an event ID with different content is recorded as a conflict.
 - Branch transfers have server-side PENDING -> RECEIVED or PENDING -> CANCELLED lifecycle validation. Receipt is destination-branch-only; cancellation is source-branch-only; state transitions are serialized with row locking/conditional updates.
+- Transfer initiate/receive/cancel events create immutable, balanced server double-entry journals using system accounts for cash on hand and inter-branch receivable/payable. Each journal is keyed by its event ID.
 - Audit records are written for event acceptance and transfer conflicts.
 - Flyway runs PostgreSQL migrations from `../database/migrations`.
 
@@ -26,6 +27,6 @@ Set `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `JWT_ISSUER_URI` i
 
 ## Important financial boundary
 
-Most accepted event types are durably stored but still await server-side domain application. The transfer handler applies the canonical transfer lifecycle, but a complete server double-entry ledger and handlers for repayments, savings, loan disbursement, cash movements, expenses and KYC are not yet implemented. `ACCEPTED` means stored; only `APPLIED` means the server handler completed. Do not use this development server for live customer funds.
+Most accepted event types are durably stored but still await server-side domain application. The transfer handler applies the canonical transfer lifecycle and posts balanced journals. The complete configurable chart of accounts and handlers for repayments, savings, loan disbursement, cash movements, expenses and KYC are not yet implemented. `ACCEPTED` means stored; only `APPLIED` means the server handler completed. Do not use this development server for live customer funds.
 
 Device enrollment/token issuance, external identity-provider integration, automated multi-branch snapshot reconciliation, financial domain handlers, KYC document upload, deployment, backup/restore drills and independent security testing remain release gates.
