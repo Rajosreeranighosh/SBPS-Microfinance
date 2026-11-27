@@ -347,6 +347,18 @@ interface OutboxDao {
     @Query("SELECT * FROM sync_outbox WHERE syncedAtEpochMs IS NULL AND syncStatus = 'PENDING' ORDER BY createdAtEpochMs LIMIT :limit")
     suspend fun pending(limit: Int = 100): List<OutboxEntity>
 
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'PENDING'")
+    fun observePendingCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'CONFLICT'")
+    fun observeConflictCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'REJECTED'")
+    fun observeRejectedCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE syncStatus = 'SYNCED'")
+    fun observeSyncedCount(): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun enqueue(event: OutboxEntity)
 
