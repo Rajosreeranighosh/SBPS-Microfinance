@@ -62,6 +62,43 @@ class SyncIngestServiceTest {
     }
 
     @Test
+    void appliesBranchTransferInitiationAndDestinationReceiptInOrder() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID source = UUID.randomUUID();
+        UUID destination = UUID.randomUUID();
+        UUID transferId = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+            .thenReturn(true, true, true);
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(
+            java.util.Map.of("source_branch_id", source, "destination_branch_id", destination, "amount_paisa", 15000L));
+
+        SyncEventRequest initiated = new SyncEventRequest(
+            UUID.randomUUID(), device, org, source, "BRANCH_CASH_TRANSFER", transferId,
+            "CASH_TRANSFER_INITIATED", 1, Instant.parse("2026-02-01T10:00:00Z"),
+            new ObjectMapper().readTree("{\\"transferId\\":\\"" + transferId + "\\",\\"sourceBranchId\\":\\"" + source +
+                "\\",\\"destinationBranchId\\":\\"" + destination + "\\",\\"amountPoisha\\":15000}"));
+        SyncEventRequest received = new SyncEventRequest(
+            UUID.randomUUID(), device, org, destination, "BRANCH_CASH_TRANSFER", transferId,
+            "CASH_TRANSFER_RECEIVED", 1, Instant.parse("2026-02-01T11:00:00Z"),
+            new ObjectMapper().readTree("{\\"transferId\\":\\"" + transferId + "\\",\\"destinationBranchId\\":\\"" +
+                destination + "\\",\\"amountPoisha\\":15000}"));
+        Jwt token = Jwt.withTokenValue("test-token").header("alg", "none")
+            .claim("organization_id", org.toString()).claim("user_id", user.toString())
+            .claim("device_id", device.toString())
+            .claim("branch_ids", List.of(source.toString(), destination.toString()))
+            .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(600)).build();
+
+        SyncBatchResponse response = service.ingest(token, new SyncBatchRequest(List.of(initiated, received)));
+
+        assertEquals(List.of("APPLIED", "APPLIED"),
+            response.results().stream().map(SyncBatchResponse.EventResult::status).toList());
+        verify(jdbc, times(1)).queryForMap(anyString(), any(Object[].class));
+    }
+
+    @Test
     void canonicalHashIgnoresNestedJsonObjectKeyOrder() throws Exception {
         UUID org = UUID.randomUUID();
         UUID user = UUID.randomUUID();
