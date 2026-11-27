@@ -1179,6 +1179,10 @@ private fun LoanCollectionsPanel(
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var selectedReceipt by remember { mutableStateOf<LoanRepaymentEntity?>(null) }
+    var receiptAllocations by remember { mutableStateOf<List<LoanRepaymentAllocationEntity>>(emptyList()) }
+    LaunchedEffect(selectedReceipt?.id) {
+        receiptAllocations = selectedReceipt?.let { receipt -> dao.allocationsForRepayment(receipt.id) }.orEmpty()
+    }
 
     val amountPoisha = runCatching {
         (amountText.trim().toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
@@ -1444,6 +1448,13 @@ private fun LoanCollectionsPanel(
                     appendLine("Member: ${member?.nameBn ?: receipt.memberId}")
                     appendLine("Loan: ${selectedLoan?.loanNumber ?: receipt.loanId}")
                     appendLine("Amount: BDT ${"%.2f".format(receipt.amountPoisha / 100.0)}")
+                    val principalTotal = receiptAllocations.sumOf { it.principalPoisha }
+                    val interestTotal = receiptAllocations.sumOf { it.interestPoisha }
+                    appendLine("Principal: BDT ${"%.2f".format(principalTotal / 100.0)}")
+                    appendLine("Interest: BDT ${"%.2f".format(interestTotal / 100.0)}")
+                    receiptAllocations.forEach { allocation ->
+                        appendLine("Installment ${allocation.installmentNumber}: P ${"%.2f".format(allocation.principalPoisha / 100.0)} + I ${"%.2f".format(allocation.interestPoisha / 100.0)}")
+                    }
                     appendLine(if (bengali) "এটি ডিভাইসে সংরক্ষিত অফলাইন রসিদ।" else "Offline receipt stored on this device.")
                 }
                 AlertDialog(
@@ -1461,6 +1472,11 @@ private fun LoanCollectionsPanel(
                             Text(if (bengali) "আদায়ের পরিমাণ" else "Collected amount")
                             Text("BDT ${"%.2f".format(receipt.amountPoisha / 100.0)}",
                                 style = MaterialTheme.typography.titleMedium)
+                            Text(if (bengali) "মূলধন / সুদ" else "Principal / interest")
+                            Text("BDT ${"%.2f".format(receiptAllocations.sumOf { it.principalPoisha } / 100.0)} / BDT ${"%.2f".format(receiptAllocations.sumOf { it.interestPoisha } / 100.0)}")
+                            receiptAllocations.forEach { allocation ->
+                                Text("${if (bengali) "কিস্তি" else "Installment"} ${allocation.installmentNumber}: P ${"%.2f".format(allocation.principalPoisha / 100.0)} + I ${"%.2f".format(allocation.interestPoisha / 100.0)}")
+                            }
                         }
                     },
                     confirmButton = {
