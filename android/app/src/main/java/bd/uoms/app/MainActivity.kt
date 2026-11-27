@@ -5,6 +5,8 @@ import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -30,6 +32,7 @@ import bd.uoms.app.data.LoanEntity
 import bd.uoms.app.data.LoanInstallmentEntity
 import bd.uoms.app.data.LoanRepaymentEntity
 import bd.uoms.app.data.LoanRepaymentAllocationEntity
+import bd.uoms.app.data.LoanDao
 import bd.uoms.app.domain.InstallmentBalanceSnapshot
 import bd.uoms.app.domain.RepaymentAllocationPlanner
 import bd.uoms.app.domain.RepaymentAllocationPolicy
@@ -1095,5 +1098,258 @@ private fun SummaryValue(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall)
         Text(value, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoanCollectionsPanel(
+    bengali: Boolean,
+    dao: LoanDao,
+    members: List<MemberEntity>
+) {
+    val scope = rememberCoroutineScope()
+    val loans by dao.observeLoans(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
+    var selectedLoanId by remember { mutableStateOf<String?>(null) }
+    val selectedLoan = loans.firstOrNull { it.id == selectedLoanId }
+        ?: loans.firstOrNull { it.status == "DISBURSED" }
+    val installmentsFlow = remember(selectedLoan?.id) {
+        selectedLoan?.let { dao.observeInstallments(it.id) } ?: flowOf(emptyList<LoanInstallmentEntity>())
+    }
+    val installments by installmentsFlow.collectAsState(initial = emptyList())
+    var loanMenu by remember { mutableStateOf(false) }
+    var amountText by remember { mutableStateOf("") }
+    var componentOrder by remember { mutableStateOf<RepaymentComponentOrder?>(null) }
+    var policyConfirmed by remember { mutableStateOf(false) }
+    var allowAdvance by remember { mutableStateOf(false) }
+    var advanceConfirmed by remember { mutableStateOf(false) }
+    var showPreview by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    val amountPoisha = runCatching {
+        (amountText.trim().toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+    }.getOrNull()
+    val policy = componentOrder?.let { RepaymentAllocationPolicy(it) }
+    val collectionAt = System.currentTimeMillis()
+    val plan = if (amountPoisha != null && amountPoisha > 0 && policy != null && selectedLoan != null) {
+        runCatching {
+            RepaymentAllocationPlanner.plan(
+                collectionAmountPoisha = amountPoisha,
+                collectionAtEpochMs = collectionAt,
+                installments = installments.filter { it.status == "DUE" || it.status == "ADVANCE" }.map {
+                    InstallmentBalanceSnapshot(
+                        installmentId = it.id,
+                        installmentNumber = it.installmentNumber,
+                        dueAtEpochMs = it.dueAtEpochMs,
+                        principalDuePoisha = it.principalDuePoisha,
+                        interestDuePoisha = it.interestDuePoisha,
+                        principalPaidPoisha = it.principalPaidPoisha,
+                        interestPaidPoisha = it.interestPaidPoisha,
+                        aggregateDuePoisha = it.dueAmountPoisha,
+                        aggregatePaidPoisha = it.paidAmountPoisha
+                    )
+                },
+                policy = policy,
+                allowAdvancePayment = allowAdvance
+            )
+        }.getOrNull()
+    } else null
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            if (bengali) "ঋণ নির্বাচন করে কিস্তির আদায় নথিভুক্ত করুন।"
+            else "Select a loan to record an installment collection."
+        )
+        Box {
+            OutlinedButton(onClick = { loanMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(selectedLoan?.let {
+                    "${it.loanNumber} • ${members.firstOrNull { member -> member.id == it.memberId }?.nameBn ?: it.memberId}"
+                } ?: if (bengali) "চলমান ঋণ নির্বাচন করুন" else "Select an active loan")
+            }
+            DropdownMenu(expanded = loanMenu, onDismissRequest = { loanMenu = false }) {
+                loans.filter { it.status == "DISBURSED" }.forEach { loan ->
+                    DropdownMenuItem(
+                        text = {
+                            Text("${loan.loanNumber} • ${members.firstOrNull { member -> member.id == loan.memberId }?.nameBn ?: loan.memberId}")
+                        },
+                        onClick = {
+                            selectedLoanId = loan.id
+                            loanMenu = false
+                            showPreview = false
+                            error = null
+                            notice = null
+                        }
+                    )
+                }
+            }
+        }
+        if (selectedLoan == null) {
+            Text(if (bengali) "আদায়ের জন্য কোনো বিতরণকৃত ঋণ নেই।" else "No disbursed loan is available for collection.")
+        } else {
+            Text(
+                if (bengali) "বকেয়া মূলধন: ৳ ${"%.2f".format(selectedLoan.outstandingPoisha / 100.0)}"
+                else "Outstanding principal: BDT ${"%.2f".format(selectedLoan.outstandingPoisha / 100.0)}",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(if (bengali) "কিস্তির অবস্থা" else "Installment status", style = MaterialTheme.typography.titleSmall)
+            installments.forEach { item ->
+                val dueDate = java.time.Instant.ofEpochMilli(item.dueAtEpochMs)
+                    .atZone(ZoneId.of("Asia/Dhaka")).toLocalDate()
+                ListItem(
+                    headlineContent = {
+                        Text("${if (bengali) "কিস্তি" else "Installment"} ${item.installmentNumber} • ${item.status}")
+                    },
+                    supportingContent = {
+                        Text("${dueDate} • ৳ ${"%.2f".format(item.dueAmountPoisha / 100.0)} / ৳ ${"%.2f".format(item.paidAmountPoisha / 100.0)}")
+                    }
+                )
+            }
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it; showPreview = false; error = null },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(if (bengali) "আদায়ের পরিমাণ (BDT) *" else "Collection amount (BDT) *") }
+            )
+            Text(if (bengali) "কিস্তির ভেতরে টাকা বণ্টনের নিয়ম" else "Component allocation order")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = componentOrder == RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL,
+                    onClick = {
+                        componentOrder = RepaymentComponentOrder.INTEREST_THEN_PRINCIPAL
+                        policyConfirmed = false
+                        showPreview = false
+                    },
+                    label = { Text(if (bengali) "সুদ আগে" else "Interest first") }
+                )
+                FilterChip(
+                    selected = componentOrder == RepaymentComponentOrder.PRINCIPAL_THEN_INTEREST,
+                    onClick = {
+                        componentOrder = RepaymentComponentOrder.PRINCIPAL_THEN_INTEREST
+                        policyConfirmed = false
+                        showPreview = false
+                    },
+                    label = { Text(if (bengali) "মূলধন আগে" else "Principal first") }
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = policyConfirmed, onCheckedChange = { policyConfirmed = it; showPreview = false })
+                Text(if (bengali) "এই বণ্টন-নীতি প্রতিষ্ঠান কর্তৃক অনুমোদিত" else "This allocation order is approved by the institution")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = allowAdvance, onCheckedChange = {
+                    allowAdvance = it
+                    advanceConfirmed = false
+                    showPreview = false
+                })
+                Text(if (bengali) "ভবিষ্যৎ কিস্তিতে অগ্রিম আদায় অনুমোদন" else "Allow advance collection on future installments")
+            }
+            if (allowAdvance) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = advanceConfirmed, onCheckedChange = { advanceConfirmed = it; showPreview = false })
+                    Text(if (bengali) "অগ্রিম আদায় নীতি প্রতিষ্ঠান কর্তৃক অনুমোদিত" else "Advance collection is approved by the institution")
+                }
+            }
+            Text(
+                if (bengali) "যেসব পুরোনো কিস্তির মূলধন/সুদের বিভাজন নেই, সেগুলো এখানে আদায় করা যাবে না। ফি/জরিমানা সমর্থিত নয়।"
+                else "Legacy installments without a reconciled principal/interest split cannot be collected here. Fees and penalties are not supported.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            Button(
+                onClick = {
+                    showPreview = true
+                    if (plan == null) error = if (bengali) "প্রিভিউ তৈরি হয়নি; পরিমাণ, কিস্তি ও নীতি যাচাই করুন।" else "Preview unavailable; check amount, installments and policy."
+                    else error = null
+                },
+                enabled = plan != null && policyConfirmed && (!allowAdvance || advanceConfirmed),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (bengali) "আদায়ের প্রিভিউ" else "Preview collection") }
+
+            if (showPreview && plan != null) {
+                Text(
+                    if (bengali) "বণ্টিত: ৳ ${"%.2f".format(plan.allocatedPoisha / 100.0)} • অবণ্টিত: ৳ ${"%.2f".format(plan.unappliedPoisha / 100.0)}"
+                    else "Allocated: BDT ${"%.2f".format(plan.allocatedPoisha / 100.0)} • Unapplied: BDT ${"%.2f".format(plan.unappliedPoisha / 100.0)}",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                plan.allocations.forEach { allocation ->
+                    Text(
+                        "${if (bengali) "কিস্তি" else "Installment"} ${allocation.installmentNumber}: P ৳ ${"%.2f".format(allocation.principalPoisha / 100.0)} + I ৳ ${"%.2f".format(allocation.interestPoisha / 100.0)}"
+                    )
+                }
+                val canPost = plan.allocations.isNotEmpty() && plan.unappliedPoisha == 0L &&
+                    policyConfirmed && (!allowAdvance || advanceConfirmed)
+                Button(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val loan = selectedLoan
+                                val chosenPlan = plan
+                                require(chosenPlan.unappliedPoisha == 0L && chosenPlan.allocations.isNotEmpty()) {
+                                    "Collection must exactly match supported installment balances; unapplied cash is not supported"
+                                }
+                                val collectionAmount = amountPoisha ?: error("Enter a valid amount")
+                                val repaymentId = UUID.randomUUID().toString()
+                                val idempotencyKey = UUID.randomUUID().toString()
+                                val occurredAt = System.currentTimeMillis()
+                                val principalTotal = chosenPlan.allocations.fold(0L) { total, item ->
+                                    Math.addExact(total, item.principalPoisha)
+                                }
+                                val repayment = LoanRepaymentEntity(
+                                    id = repaymentId,
+                                    organizationId = loan.organizationId,
+                                    branchId = loan.branchId,
+                                    loanId = loan.id,
+                                    memberId = loan.memberId,
+                                    amountPoisha = collectionAmount,
+                                    outstandingAfterPoisha = loan.outstandingPoisha - principalTotal,
+                                    idempotencyKey = idempotencyKey,
+                                    occurredAtEpochMs = occurredAt
+                                )
+                                val rows = chosenPlan.allocations.map { item ->
+                                    LoanRepaymentAllocationEntity(
+                                        organizationId = loan.organizationId,
+                                        branchId = loan.branchId,
+                                        repaymentId = repaymentId,
+                                        loanId = loan.id,
+                                        installmentId = item.installmentId,
+                                        installmentNumber = item.installmentNumber,
+                                        principalPoisha = item.principalPoisha,
+                                        interestPoisha = item.interestPoisha
+                                    )
+                                }
+                                val payload = JSONObject().put("repaymentId", repaymentId)
+                                    .put("loanId", loan.id).put("amountPoisha", collectionAmount)
+                                    .put("idempotencyKey", idempotencyKey)
+                                    .put("allowAdvancePayment", allowAdvance).toString()
+                                val event = OutboxEntity(
+                                    organizationId = loan.organizationId,
+                                    aggregateType = "LOAN_REPAYMENT",
+                                    aggregateId = repaymentId,
+                                    eventType = "REPAYMENT_POSTED",
+                                    payloadJson = payload
+                                )
+                                dao.postAllocatedRepayment(repayment, rows, allowAdvance, event)
+                                amountText = ""
+                                showPreview = false
+                                error = null
+                                notice = if (bengali) "আদায় ডিভাইসে সংরক্ষিত হয়েছে।" else "Collection saved on this device."
+                            } catch (exception: Exception) {
+                                error = exception.message ?: if (bengali) "আদায় সংরক্ষণ হয়নি।" else "Collection was not saved."
+                            }
+                        }
+                    },
+                    enabled = canPost,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (bengali) "আদায় নিশ্চিত ও সংরক্ষণ" else "Confirm and save collection") }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        }
     }
 }
