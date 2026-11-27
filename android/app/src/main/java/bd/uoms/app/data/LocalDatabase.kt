@@ -291,6 +291,20 @@ interface SavingsDao {
 
     @Query("UPDATE savings_accounts SET balancePoisha = :newBalance WHERE id = :accountId AND balancePoisha = :oldBalance AND status = 'ACTIVE'")
     suspend fun updateBalance(accountId: String, oldBalance: Long, newBalance: Long): Int
+    @Query("SELECT * FROM ledger_account_mappings WHERE organizationId = :org AND mappingKey = :key LIMIT 1")
+    suspend fun operationalMapping(org: String, key: String): LedgerAccountMappingEntity?
+
+    @Query("SELECT * FROM ledger_account_heads WHERE organizationId = :org AND id = :id AND isActive = 1 LIMIT 1")
+    suspend fun operationalAccount(org: String, id: String): LedgerAccountHeadEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOperationalJournalEntry(entry: LedgerJournalEntryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOperationalJournalLines(lines: List<LedgerJournalLineEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOperationalJournalOutbox(event: OutboxEntity)
 
     @Transaction
     suspend fun createProduct(product: SavingsProductEntity, event: OutboxEntity) {
@@ -329,9 +343,57 @@ interface SavingsDao {
         }
         require(next >= minimumBalancePoisha) { "Minimum balance would be breached" }
         check(updateBalance(current.id, current.balancePoisha, next) == 1) { "Account balance changed; retry" }
+        val postings = if (transaction.transactionType == "DEPOSIT") {
+            listOf(Triple("CASH_OR_BANK", transaction.amountPoisha, 0L), Triple("SAVINGS_LIABILITY", 0L, transaction.amountPoisha))
+        } else {
+            listOf(Triple("SAVINGS_LIABILITY", transaction.amountPoisha, 0L), Triple("CASH_OR_BANK", 0L, transaction.amountPoisha))
+        }
+        postSavingsJournal(transaction, postings)
         insertTransaction(transaction.copy(balanceAfterPoisha = next))
         insertOutbox(event)
     }
+}
+
+private suspend fun SavingsDao.postSavingsJournal(
+    transaction: SavingsTransactionEntity,
+    postings: List<Triple<String, Long, Long>>
+) {
+    val roles = listOf("CASH_OR_BANK", "SAVINGS_LIABILITY")
+    val mappings = roles.associateWith { operationalMapping(transaction.organizationId, it) }
+    if (mappings.values.all { it == null }) return
+    require(mappings.values.all { it != null }) { "Configure both savings accounting mappings" }
+    val cash = operationalAccount(transaction.organizationId, mappings.getValue("CASH_OR_BANK")!!.accountHeadId)
+        ?: error("Mapped cash/bank account is unavailable")
+    val liability = operationalAccount(transaction.organizationId, mappings.getValue("SAVINGS_LIABILITY")!!.accountHeadId)
+        ?: error("Mapped savings liability account is unavailable")
+    require(cash.accountClass == "ASSET" && cash.isCashOrBank) { "CASH_OR_BANK must map to a cash/bank asset" }
+    require(liability.accountClass == "LIABILITY") { "SAVINGS_LIABILITY must map to a liability account" }
+    val resolved = postings.map { (role, debit, credit) ->
+        require(role in roles && debit >= 0L && credit >= 0L && ((debit == 0L) xor (credit == 0L)))
+        Triple(mappings.getValue(role)!!.accountHeadId, debit, credit)
+    }
+    val debitTotal = resolved.fold(0L) { total, line -> Math.addExact(total, line.second) }
+    val creditTotal = resolved.fold(0L) { total, line -> Math.addExact(total, line.third) }
+    require(debitTotal > 0L && debitTotal == creditTotal) { "Savings journal is not balanced" }
+    val sourceType = "SAVINGS_" + transaction.transactionType
+    val journalId = UUID.randomUUID().toString()
+    val entry = LedgerJournalEntryEntity(
+        id = journalId, organizationId = transaction.organizationId, branchId = transaction.branchId,
+        occurredAtEpochMs = transaction.occurredAtEpochMs, reference = transaction.id,
+        narration = "Savings " + transaction.transactionType.lowercase(),
+        idempotencyKey = "operational:" + sourceType + ":" + transaction.idempotencyKey,
+        sourceType = sourceType, sourceId = transaction.id
+    )
+    val lines = resolved.map { (accountId, debit, credit) ->
+        LedgerJournalLineEntity(organizationId = transaction.organizationId, branchId = transaction.branchId,
+            journalEntryId = journalId, accountHeadId = accountId, occurredAtEpochMs = transaction.occurredAtEpochMs,
+            debitPoisha = debit, creditPoisha = credit)
+    }
+    insertOperationalJournalEntry(entry)
+    insertOperationalJournalLines(lines)
+    insertOperationalJournalOutbox(OutboxEntity(organizationId = transaction.organizationId,
+        aggregateType = "JOURNAL_ENTRY", aggregateId = journalId, eventType = "JOURNAL_POSTED",
+        payloadJson = """{"sourceType":"$sourceType","sourceId":"${transaction.id}"}"""))
 }
 
 
