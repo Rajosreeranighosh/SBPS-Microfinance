@@ -1172,6 +1172,13 @@ private fun LoanCollectionsPanel(
     val repayments by remember(selectedLoan?.id) {
         selectedLoan?.let { dao.observeRepayments(it.id) } ?: flowOf(emptyList<LoanRepaymentEntity>())
     }.collectAsState(initial = emptyList())
+    val reportZone = ZoneId.of("Asia/Dhaka")
+    val reportDate = remember { LocalDate.now(reportZone) }
+    val reportStart = reportDate.atStartOfDay(reportZone).toInstant().toEpochMilli()
+    val reportEnd = reportDate.plusDays(1).atStartOfDay(reportZone).toInstant().toEpochMilli()
+    val officerSummaries by remember(reportStart, reportEnd) {
+        dao.observeFieldOfficerCollectionSummary(LOCAL_ORGANIZATION_ID, reportStart, reportEnd)
+    }.collectAsState(initial = emptyList())
     var loanMenu by remember { mutableStateOf(false) }
     var amountText by remember { mutableStateOf("") }
     var componentOrder by remember { mutableStateOf<RepaymentComponentOrder?>(null) }
@@ -1229,6 +1236,35 @@ private fun LoanCollectionsPanel(
             if (bengali) "ঋণ নির্বাচন করে কিস্তির আদায় নথিভুক্ত করুন।"
             else "Select a loan to record an installment collection."
         )
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (bengali) "আজকের মাঠকর্মীভিত্তিক আদায়" else "Today's field-officer collections",
+                    style = MaterialTheme.typography.titleMedium)
+                Text(reportDate.toString() + " • Asia/Dhaka", style = MaterialTheme.typography.bodySmall)
+                if (officerSummaries.isEmpty()) {
+                    Text(if (bengali) "আজ কোনো আদায় নথিভুক্ত হয়নি।" else "No collections recorded today.")
+                } else {
+                    officerSummaries.forEach { summary ->
+                        val officerLabel = if (summary.collectorOfficerId == null) {
+                            if (bengali) "অনির্ধারিত আদায়কারী" else "Unassigned collector"
+                        } else summary.officerName
+                        Text(officerLabel, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            (if (bengali) "রসিদ" else "Receipts") + ": " + summary.receiptCount +
+                                " • " + (if (bengali) "মোট" else "Total") + ": BDT " +
+                                "%.2f".format(summary.collectedPoisha / 100.0)
+                        )
+                        Text(
+                            (if (bengali) "মূলধন" else "Principal") + ": BDT " +
+                                "%.2f".format(summary.principalPoisha / 100.0) +
+                                " • " + (if (bengali) "সুদ" else "Interest") + ": BDT " +
+                                "%.2f".format(summary.interestPoisha / 100.0),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
         Box {
             OutlinedButton(onClick = { loanMenu = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(selectedLoan?.let {
