@@ -5,7 +5,7 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-android {
+ksp {\n    arg("room.schemaLocation", "$projectDir/schemas")\n}\n\nandroid {
     namespace = "bd.uoms.app"
     compileSdk = 35
 
