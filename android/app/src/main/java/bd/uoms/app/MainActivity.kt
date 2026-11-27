@@ -1288,12 +1288,12 @@ private fun LoanCollectionsPanel(
                     onClick = {
                         scope.launch {
                             try {
-                                val loan = selectedLoan
-                                val chosenPlan = plan
+                                val loan = selectedLoan ?: throw IllegalStateException("Select a loan")
+                                val chosenPlan = plan ?: throw IllegalStateException("Create a collection preview first")
                                 require(chosenPlan.unappliedPoisha == 0L && chosenPlan.allocations.isNotEmpty()) {
                                     "Collection must exactly match supported installment balances; unapplied cash is not supported"
                                 }
-                                val collectionAmount = amountPoisha ?: error("Enter a valid amount")
+                                val collectionAmount = amountPoisha ?: throw IllegalArgumentException("Enter a valid amount")
                                 val repaymentId = UUID.randomUUID().toString()
                                 val idempotencyKey = UUID.randomUUID().toString()
                                 val occurredAt = System.currentTimeMillis()
