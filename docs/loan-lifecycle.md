@@ -18,7 +18,7 @@ The DAO enforces positive amounts, organization/branch/member scope consistency,
 
 This is a development foundation, not a production microfinance ledger.
 
-- The current UI supports creating products, submitting applications, reviewing applications, and locally disbursing approved applications with a schedule preview/confirmation flow. Repayment collection UI is not yet complete.
+- The current UI supports creating products, submitting applications, reviewing applications, locally disbursing approved applications, and a Collections tab that previews and posts allocated repayments through the Room transaction. The collection flow requires the operator to affirm the institution-approved component order; advance collections are opt-in with a separate approval confirmation. These confirmations are operator acknowledgements, not centrally enforced policy configuration.
 - A deterministic flat/reducing interest quote engine now exists, using integer poisha, BigDecimal rate arithmetic, and explicit period-count/periods-per-year inputs. It has unit tests, but its assumptions still require institution approval.
 - Weekly/monthly date generation and a factory that maps calculated quotes into Room installment rows now exist. Month-end monthly dates remain anchored to the original first due date.
 
@@ -29,7 +29,7 @@ This is a development foundation, not a production microfinance ledger.
 - Schema v5 adds nullable principal/interest component fields to installment rows. Newly generated schedules populate all four component balances; migrated legacy rows remain unclassified until reconciled from authoritative records.
 - A pure repayment-allocation preview planner now exists. It requires an explicit component-priority policy, allocates only against installments due by the collection timestamp, and refuses legacy rows whose component balances are unknown. The Room posting method now accepts explicit allocation rows; the preview-to-posting integration and collection UI remain incomplete.
 - Installment allocation, partial-payment allocation, overdue/arrears calculation, penalties, fees, rescheduling, write-offs, and reversals are not implemented.
-- The new allocated repayment DAO requires exact allocation of the collected amount to due installment principal/interest components. Fees, penalties, unapplied cash, and prepayments are deliberately rejected/not supported.
+- The new allocated repayment DAO requires exact allocation of the collected amount to installment principal/interest components. Future-dated installment allocations require explicit advance authorization. Fees, penalties, and unapplied cash are rejected/not supported.
 - No double-entry accounting journal is posted for disbursement or collection.
 - Offline outbox events are persisted, but authenticated server synchronization, server-side idempotency, conflict resolution, and audit review are not yet implemented.
 - Local organization and branch IDs are demo constants. They must be replaced with authenticated organization/branch context before production.
