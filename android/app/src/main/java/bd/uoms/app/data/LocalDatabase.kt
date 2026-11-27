@@ -429,6 +429,7 @@ data class LoanInstallmentEntity(
 )
 data class LoanRepaymentEntity(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val receiptNumber: String,
     val organizationId: String,
     val branchId: String,
     val loanId: String,
@@ -734,7 +735,7 @@ interface LoanDao {
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, OutboxEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -832,6 +833,14 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE loan_repayments ADD COLUMN receiptNumber TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE loan_repayments SET receiptNumber = 'LEGACY-' || id WHERE receiptNumber = ''")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_loan_repayments_organizationId_receiptNumber ON loan_repayments(organizationId, receiptNumber)")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -840,7 +849,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
             }
     }
 }
