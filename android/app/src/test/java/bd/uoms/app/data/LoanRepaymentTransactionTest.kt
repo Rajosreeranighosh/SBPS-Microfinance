@@ -194,6 +194,52 @@ class LoanRepaymentTransactionTest {
     }
 
     @Test
+    fun partialAdvanceCanBeCompletedWhenInstallmentBecomesDue() = runBlocking {
+        val firstRepayment = repayment(
+            id = "advance-partial",
+            amount = 400,
+            key = "advance-partial-key"
+        ).copy(occurredAtEpochMs = 0)
+        dao.postAllocatedRepayment(
+            firstRepayment,
+            listOf(allocation(
+                repaymentId = firstRepayment.id,
+                principal = 350,
+                interest = 50
+            )),
+            allowAdvancePayment = true,
+            event(id = "advance-partial-event", repaymentId = firstRepayment.id)
+        )
+
+        assertEquals("ADVANCE", dao.installmentByScopedId(
+            "installment-1", "org-1", "branch-1", "loan-1"
+        )!!.status)
+        assertEquals(650L, dao.loanById("loan-1")!!.outstandingPoisha)
+
+        val completion = repayment(
+            id = "advance-completion",
+            amount = 700,
+            key = "advance-completion-key"
+        )
+        dao.postAllocatedRepayment(
+            completion,
+            listOf(allocation(
+                repaymentId = completion.id,
+                principal = 650,
+                interest = 50
+            )),
+            allowAdvancePayment = false,
+            event(id = "advance-completion-event", repaymentId = completion.id)
+        )
+
+        assertEquals("PAID", dao.installmentByScopedId(
+            "installment-1", "org-1", "branch-1", "loan-1"
+        )!!.status)
+        assertEquals(0L, dao.loanById("loan-1")!!.outstandingPoisha)
+        assertEquals(2, dao.observeRepayments("loan-1").first().size)
+    }
+
+    @Test
     fun mismatchedOutboxScopeIsRejectedWithoutChangingBalances() = runBlocking {
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking {
