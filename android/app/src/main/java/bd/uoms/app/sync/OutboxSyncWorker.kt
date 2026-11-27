@@ -22,9 +22,19 @@ class OutboxSyncWorker(
         val dao = LocalDatabase.get(applicationContext).outboxDao()
         val pending = dao.pending(BATCH_LIMIT)
         if (pending.isEmpty()) return Result.success()
+        val validEvents = pending.filter { event ->
+            val valid = runCatching {
+                UUID.fromString(event.id)
+                UUID.fromString(event.aggregateId)
+                JSONObject(event.payloadJson)
+            }.isSuccess
+            if (!valid) dao.markRejected(event.id, "Invalid event UUID or JSON payload; manual correction required")
+            valid
+        }
+        if (validEvents.isEmpty()) return Result.success()
 
         return try {
-            val response = postBatch(credentials, pending)
+            val response = postBatch(credentials, validEvents)
             val results = response.getJSONArray("results")
             val byId = mutableMapOf<String, JSONObject>()
             for (i in 0 until results.length()) {
@@ -52,10 +62,10 @@ class OutboxSyncWorker(
             }
             if (retryable) Result.retry() else Result.success()
         } catch (exception: IOException) {
-            pending.forEach { dao.recordFailure(it.id, "Network unavailable; retry scheduled") }
+            validEvents.forEach { dao.recordFailure(it.id, "Network unavailable; retry scheduled") }
             Result.retry()
         } catch (exception: Exception) {
-            pending.forEach { dao.recordFailure(it.id, "Sync attempt failed: ${exception.javaClass.simpleName}") }
+            validEvents.forEach { dao.recordFailure(it.id, "Sync attempt failed: ${exception.javaClass.simpleName}") }
             Result.retry()
         }
     }
