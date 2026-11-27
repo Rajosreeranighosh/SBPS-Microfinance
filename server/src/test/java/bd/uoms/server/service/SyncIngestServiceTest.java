@@ -19,7 +19,7 @@ import static org.mockito.Mockito.*;
 
 class SyncIngestServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final SyncIngestService service = new SyncIngestService(jdbc, new ObjectMapper());
+    private final SyncIngestService service = new SyncIngestService(jdbc, new ObjectMapper().findAndRegisterModules());
 
     @Test
     void acceptsAuthorizedEventAndPersistsAuditRecord() throws Exception {
