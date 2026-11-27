@@ -20,7 +20,10 @@ import bd.uoms.app.data.MemberEntity
 import bd.uoms.app.data.OutboxEntity
 import bd.uoms.app.data.CenterEntity
 import bd.uoms.app.data.FieldOfficerEntity
-import bd.uoms.app.data.MemberGroupEntity\nimport bd.uoms.app.data.SavingsProductEntity\nimport bd.uoms.app.data.SavingsAccountEntity\nimport bd.uoms.app.data.SavingsTransactionEntity
+import bd.uoms.app.data.MemberGroupEntity
+import bd.uoms.app.data.SavingsProductEntity
+import bd.uoms.app.data.SavingsAccountEntity
+import bd.uoms.app.data.SavingsTransactionEntity
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -39,10 +42,13 @@ private const val LOCAL_BRANCH_ID = "local-demo-branch"
 private fun UomsApp() {
     var bengali by remember { mutableStateOf(true) }
     var showMembers by remember { mutableStateOf(false) }
-    var showStructure by remember { mutableStateOf(false) }\n    var showSavings by remember { mutableStateOf(false) }
+    var showStructure by remember { mutableStateOf(false) }
+    var showSavings by remember { mutableStateOf(false) }
 
     MaterialTheme {
-        if (showSavings) {\n            SavingsManagementScreen(bengali = bengali, onBack = { showSavings = false })\n        } else if (showMembers) {
+        if (showSavings) {
+            SavingsManagementScreen(bengali = bengali, onBack = { showSavings = false })
+        } else if (showMembers) {
             MemberManagementScreen(
                 bengali = bengali,
                 onBack = { showMembers = false }
