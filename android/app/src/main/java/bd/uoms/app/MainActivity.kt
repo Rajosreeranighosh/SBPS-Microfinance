@@ -1165,6 +1165,17 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                                         .put("applicationId", app.id)
                                         .put("loanNumber", loan.loanNumber)
                                         .put("principalPoisha", loan.principalPoisha)
+                                        .put("installmentAmountPoisha", loan.installmentAmountPoisha)
+                                        .put("installments", org.json.JSONArray().apply {
+                                            installments.forEach { item ->
+                                                put(JSONObject().put("id", item.id)
+                                                    .put("installmentNumber", item.installmentNumber)
+                                                    .put("dueAtEpochMs", item.dueAtEpochMs)
+                                                    .put("dueAmountPoisha", item.dueAmountPoisha)
+                                                    .put("principalDuePoisha", item.principalDuePoisha ?: 0)
+                                                    .put("interestDuePoisha", item.interestDuePoisha ?: 0))
+                                            }
+                                        })
                                         .put("totalInterestPoisha", plan.quote.totalInterestPoisha)
                                         .put("totalDuePoisha", plan.quote.totalDuePoisha)
                                         .put("installmentCount", installments.size)
@@ -1914,6 +1925,14 @@ private fun LoanCollectionsPanel(
                                     .put("loanId", loan.id).put("amountPoisha", collectionAmount)
                                     .put("idempotencyKey", idempotencyKey)
                                     .put("allowAdvancePayment", allowAdvance)
+                                    .put("allocations", org.json.JSONArray().apply {
+                                        chosenPlan.allocations.forEach { item ->
+                                            put(JSONObject().put("installmentId", item.installmentId)
+                                                .put("installmentNumber", item.installmentNumber)
+                                                .put("principalPoisha", item.principalPoisha)
+                                                .put("interestPoisha", item.interestPoisha))
+                                        }
+                                    })
                                     .put("collectorOfficerId", selectedCollectorId).toString()
                                 val event = OutboxEntity(
                                     organizationId = loan.organizationId,
