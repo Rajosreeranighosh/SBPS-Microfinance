@@ -670,8 +670,8 @@ interface LoanDao {
                 ?: error("Legacy installment has no known principal/interest split")
             val interestPaid = installment.interestPaidPoisha
                 ?: error("Legacy installment has no known principal/interest split")
-            require(principalDue >= 0 && interestDue >= 0 && principalPaid in 0..principalDue &&
-                interestPaid in 0..interestDue) { "Installment component balances are invalid" }
+            require(principalDue >= 0 && interestDue >= 0 && principalPaid in 0L..principalDue &&
+                interestPaid in 0L..interestDue) { "Installment component balances are invalid" }
             require(installment.dueAmountPoisha == Math.addExact(principalDue, interestDue) &&
                 installment.paidAmountPoisha == Math.addExact(principalPaid, interestPaid)) {
                 "Installment aggregate and component balances do not match"
