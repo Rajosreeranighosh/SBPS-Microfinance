@@ -156,7 +156,7 @@ class LoanRepaymentTransactionTest {
         assertEquals(entry, ledger.findByIdempotency("org-1", "journal-key-1"))
         assertEquals(2, ledger.linesForEntry(entry.id).size)
         assertEquals(3, database.outboxDao().pending().size)
-        assertEquals(1, ledger.observeAccountHeads("org-1").first().size.coerceAtMost(1))
+        assertEquals(2, ledger.observeAccountHeads("org-1").first().size)
     }
 
     @Test
