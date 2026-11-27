@@ -156,7 +156,7 @@ private fun UomsApp() {
                     modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    OutlinedCard(Modifier.fillMaxWidth(), onClick = { showAccounting = true }) {
+                    OutlinedCard(onClick = { showAccounting = true }, modifier = Modifier.fillMaxWidth()) {
                         ListItem(
                             headlineContent = { Text(if (bengali) "হিসাবের খাতসমূহ" else "Chart of Accounts") },
                             supportingContent = { Text(if (bengali) "Account heads and accounting setup" else "Manage account heads and accounting setup") },
