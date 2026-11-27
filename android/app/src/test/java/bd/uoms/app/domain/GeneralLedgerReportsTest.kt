@@ -18,6 +18,34 @@ class GeneralLedgerReportsTest {
             listOf(JournalLine("rent", 5_000, 0), JournalLine("cash", 0, 5_000)))
     )
 
+    @Test
+    fun interBranchReconciliationFindsMissingAndMismatchedTransfers() {
+        val report = InterBranchTransferReconciliation.calculate(listOf(
+            InterBranchTransferMovement("T1", "A", "TRANSFER_OUT", 10000, 1),
+            InterBranchTransferMovement("T1", "B", "TRANSFER_IN", 10000, 1),
+            InterBranchTransferMovement("T2", "A", "TRANSFER_OUT", 7000, 2),
+            InterBranchTransferMovement("T3", "A", "TRANSFER_OUT", 5000, 3),
+            InterBranchTransferMovement("T3", "C", "TRANSFER_IN", 4500, 3)
+        ))
+        assertEquals(22000L, report.totalSentPoisha)
+        assertEquals(14500L, report.totalReceivedPoisha)
+        assertEquals(7500L, report.outstandingPoisha)
+        assertEquals(1, report.matchedCount)
+        assertEquals(2, report.exceptionCount)
+        assertEquals(InterBranchTransferStatus.MISSING_IN, report.rows.single { it.transferId == "T2" }.status)
+        assertEquals(InterBranchTransferStatus.AMOUNT_MISMATCH, report.rows.single { it.transferId == "T3" }.status)
+    }
+
+    @Test
+    fun interBranchReconciliationFlagsDuplicateRecords() {
+        val report = InterBranchTransferReconciliation.calculate(listOf(
+            InterBranchTransferMovement("T4", "A", "TRANSFER_OUT", 1000, 1),
+            InterBranchTransferMovement("T4", "A", "TRANSFER_OUT", 1000, 1),
+            InterBranchTransferMovement("T4", "B", "TRANSFER_IN", 1000, 1)
+        ))
+        assertEquals(InterBranchTransferStatus.DUPLICATE, report.rows.single().status)
+    }
+
     @Test fun dateRangeLedgerShowsOpeningMovementAndClosing() {
         val report = GeneralLedgerReports.accountLedger(cash, entries, LedgerDateRange(20, 31))
         assertEquals(100_000L, report.openingBalancePoisha)
