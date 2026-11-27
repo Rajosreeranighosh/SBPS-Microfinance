@@ -13,6 +13,9 @@ import java.net.URL
 import java.time.Instant
 import java.util.UUID
 
+private class SyncAuthenticationException(message: String) : Exception(message)
+private class SyncPermanentException(message: String) : Exception(message)
+
 class OutboxSyncWorker(
     appContext: Context,
     params: WorkerParameters
@@ -61,6 +64,12 @@ class OutboxSyncWorker(
                 }
             }
             if (retryable) Result.retry() else Result.success()
+        } catch (exception: SyncAuthenticationException) {
+            validEvents.forEach { dao.markAuthRequired(it.id, exception.message ?: "Authentication required") }
+            Result.success()
+        } catch (exception: SyncPermanentException) {
+            validEvents.forEach { dao.markRejected(it.id, exception.message ?: "Server rejected batch") }
+            Result.success()
         } catch (exception: IOException) {
             validEvents.forEach { dao.recordFailure(it.id, "Network unavailable; retry scheduled") }
             Result.retry()
@@ -89,9 +98,9 @@ class OutboxSyncWorker(
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code == 401 || code == 403) throw IOException("Sync authentication/authorization failed (HTTP $code)")
+            if (code == 401 || code == 403) throw SyncAuthenticationException("Authentication or branch permission required (HTTP $code)")
             if (code == 408 || code == 429 || code >= 500) throw IOException("Temporary sync server response (HTTP $code)")
-            if (code !in 200..299) throw IllegalStateException("Sync server rejected batch (HTTP $code)")
+            if (code !in 200..299) throw SyncPermanentException("Server rejected batch (HTTP $code)")
             return JSONObject(responseText)
         } finally {
             connection.disconnect()
