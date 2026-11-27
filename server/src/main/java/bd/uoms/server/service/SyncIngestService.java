@@ -1,0 +1,112 @@
+package bd.uoms.server.service;
+
+import bd.uoms.server.api.SyncBatchRequest;
+import bd.uoms.server.api.SyncBatchResponse;
+import bd.uoms.server.api.SyncEventRequest;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.*;
+
+@Service
+public class SyncIngestService {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper canonicalMapper;
+
+    public SyncIngestService(JdbcTemplate jdbc, ObjectMapper mapper) {
+        this.jdbc = jdbc;
+        this.canonicalMapper = mapper.copy().configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
+    }
+
+    @Transactional
+    public SyncBatchResponse ingest(Jwt jwt, SyncBatchRequest batch) {
+        UUID claimOrg = claimUuid(jwt, "organization_id");
+        UUID claimUser = claimUuid(jwt, "user_id");
+        UUID claimDevice = claimUuid(jwt, "device_id");
+        Set<String> branchClaims = new HashSet<>(jwt.getClaimAsStringList("branch_ids") == null
+            ? List.of() : jwt.getClaimAsStringList("branch_ids"));
+        List<SyncBatchResponse.EventResult> results = new ArrayList<>();
+
+        for (SyncEventRequest event : batch.events()) {
+            if (!claimOrg.equals(event.organizationId()) || !claimDevice.equals(event.deviceId())
+                || !branchClaims.contains(event.branchId().toString())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Event organization, device or branch is outside token scope");
+            }
+            if (event.schemaVersion() != 1) {
+                results.add(new SyncBatchResponse.EventResult(event.eventId(), "REJECTED", "Unsupported schema version"));
+                continue;
+            }
+            byte[] hash = payloadHash(event);
+            int inserted = jdbc.update("""
+                INSERT INTO sync_events
+                  (organization_id,event_id,device_id,branch_id,aggregate_type,aggregate_id,
+                   event_type,schema_version,payload,payload_sha256,client_occurred_at)
+                VALUES (?,?,?,?,?,?,?, ?,?::jsonb,?,?)
+                ON CONFLICT (organization_id,event_id) DO NOTHING
+                """,
+                event.organizationId(), event.eventId(), event.deviceId(), event.branchId(),
+                event.aggregateType(), event.aggregateId(), event.eventType(), event.schemaVersion(),
+                writeJson(event.payload()), hash, event.occurredAt());
+
+            if (inserted == 0) {
+                byte[] existing = jdbc.queryForObject(
+                    "SELECT payload_sha256 FROM sync_events WHERE organization_id=? AND event_id=?",
+                    (rs, row) -> rs.getBytes(1), event.organizationId(), event.eventId());
+                if (MessageDigest.isEqual(existing, hash)) {
+                    results.add(new SyncBatchResponse.EventResult(event.eventId(), "DUPLICATE", "Previously accepted"));
+                } else {
+                    jdbc.update("""
+                        INSERT INTO sync_conflicts
+                          (organization_id,event_id,branch_id,conflict_code,client_payload_hash)
+                        VALUES (?,?,?,'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH',?)
+                        """, event.organizationId(), event.eventId(), event.branchId(), hash);
+                    results.add(new SyncBatchResponse.EventResult(event.eventId(), "CONFLICT", "Event ID reused with different content"));
+                }
+                continue;
+            }
+
+            jdbc.update("""
+                INSERT INTO server_audit_logs
+                  (organization_id,branch_id,actor_user_id,device_id,action,resource_type,resource_id,correlation_id,details)
+                VALUES (?,?,?,?,'SYNC_EVENT_ACCEPTED','SYNC_EVENT',?,?,?::jsonb)
+                """, event.organizationId(), event.branchId(), claimUser, event.deviceId(),
+                event.eventId(), event.eventId(), "{\"eventType\":\"" + event.eventType() + "\"}");
+            results.add(new SyncBatchResponse.EventResult(event.eventId(), "ACCEPTED", "Stored; domain application is pending"));
+        }
+        return new SyncBatchResponse(results);
+    }
+
+    private UUID claimUuid(Jwt jwt, String name) {
+        try { return UUID.fromString(jwt.getClaimAsString(name)); }
+        catch (Exception ex) { throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Required token claim missing: " + name); }
+    }
+
+    private byte[] payloadHash(SyncEventRequest event) {
+        try {
+            String canonical = canonicalMapper.writeValueAsString(Map.of(
+                "aggregateId", event.aggregateId(), "aggregateType", event.aggregateType(),
+                "branchId", event.branchId(), "deviceId", event.deviceId(),
+                "eventId", event.eventId(), "eventType", event.eventType(),
+                "occurredAt", event.occurredAt(), "organizationId", event.organizationId(),
+                "payload", event.payload(), "schemaVersion", event.schemaVersion()));
+            return MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
+        } catch (JsonProcessingException | NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("Unable to hash sync event", ex);
+        }
+    }
+
+    private String writeJson(Object value) {
+        try { return canonicalMapper.writeValueAsString(value); }
+        catch (JsonProcessingException ex) { throw new IllegalArgumentException("Invalid event payload", ex); }
+    }
+}
