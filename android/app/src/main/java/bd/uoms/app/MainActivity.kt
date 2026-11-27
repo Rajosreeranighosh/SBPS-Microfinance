@@ -26,6 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.room.withTransaction
 import bd.uoms.app.data.LocalDatabase
 import bd.uoms.app.data.MemberEntity
+import bd.uoms.app.data.MemberKycDocumentEntity
+import bd.uoms.app.data.MemberNomineeEntity
+import bd.uoms.app.data.MemberKycAuditEntity
+import bd.uoms.app.data.MemberKycProfileEntity
 import bd.uoms.app.data.OutboxEntity
 import bd.uoms.app.data.CenterEntity
 import bd.uoms.app.data.FieldOfficerEntity
@@ -292,6 +296,7 @@ private fun MemberManagementScreen(bengali: Boolean, onBack: () -> Unit) {
 
     var search by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
+    var selectedKycMember by remember { mutableStateOf<MemberEntity?>(null) }
     var memberNumber by remember { mutableStateOf("") }
     var nameBn by remember { mutableStateOf("") }
     var nameEn by remember { mutableStateOf("") }
@@ -371,18 +376,26 @@ private fun MemberManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                                     Icon(Icons.Default.AccountCircle, contentDescription = null)
                                 },
                                 trailingContent = {
-                                    Text(
-                                        if (bengali) "অফলাইন" else "Local",
-                                        color = MaterialTheme.colorScheme.tertiary,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                    Text(if (bengali) "KYC" else "KYC", color = MaterialTheme.colorScheme.tertiary)
                                 }
                             )
+                            TextButton(onClick = { selectedKycMember = member }) {
+                                Text(if (bengali) "KYC / বিস্তারিত খুলুন" else "Open KYC / Details")
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    selectedKycMember?.let { member ->
+        MemberKycEditorDialog(
+            member = member,
+            bengali = bengali,
+            database = database,
+            onDismiss = { selectedKycMember = null }
+        )
     }
 
     if (showAddDialog) {
