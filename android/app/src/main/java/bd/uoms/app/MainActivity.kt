@@ -1,6 +1,7 @@
 package bd.uoms.app
 
 import android.os.Bundle
+import android.content.Intent
 import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.room.withTransaction
 import bd.uoms.app.data.LocalDatabase
@@ -1110,6 +1112,7 @@ private fun LoanCollectionsPanel(
     members: List<MemberEntity>
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val loans by dao.observeLoans(LOCAL_ORGANIZATION_ID).collectAsState(initial = emptyList())
     var selectedLoanId by remember { mutableStateOf<String?>(null) }
     val selectedLoan = loans.firstOrNull { it.id == selectedLoanId }
@@ -1131,6 +1134,7 @@ private fun LoanCollectionsPanel(
     var previewAtEpochMs by remember { mutableStateOf<Long?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var selectedReceipt by remember { mutableStateOf<LoanRepaymentEntity?>(null) }
 
     val amountPoisha = runCatching {
         (amountText.trim().toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
@@ -1368,17 +1372,70 @@ private fun LoanCollectionsPanel(
                 Text(if (bengali) "সাম্প্রতিক আদায়ের রসিদ" else "Recent collection receipts",
                     style = MaterialTheme.typography.titleSmall)
                 repayments.take(10).forEach { repayment ->
-                    ElevatedCard(Modifier.fillMaxWidth()) {
+                    ElevatedCard(
+                        onClick = { selectedReceipt = repayment },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp)) {
                             Text(repayment.receiptNumber, style = MaterialTheme.typography.titleSmall)
                             Text("৳ ${"%.2f".format(repayment.amountPoisha / 100.0)} • " +
                                 java.time.Instant.ofEpochMilli(repayment.occurredAtEpochMs)
                                     .atZone(ZoneId.of("Asia/Dhaka")).toLocalDate().toString())
-                            Text(if (bengali) "ঋণ: ${repayment.loanId}" else "Loan: ${repayment.loanId}",
+                            Text(if (bengali) "বিস্তারিত দেখতে চাপ দিন" else "Tap to view receipt details",
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
+            }
+            selectedReceipt?.let { receipt ->
+                val member = members.firstOrNull { it.id == receipt.memberId }
+                val receiptDate = java.time.Instant.ofEpochMilli(receipt.occurredAtEpochMs)
+                    .atZone(ZoneId.of("Asia/Dhaka"))
+                    .format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"))
+                val receiptText = buildString {
+                    appendLine("UNIVERSAL ORGANIZATION MANAGEMENT SYSTEM")
+                    appendLine(if (bengali) "আদায়ের রসিদ" else "COLLECTION RECEIPT")
+                    appendLine("Receipt: ${receipt.receiptNumber}")
+                    appendLine("Date: $receiptDate (Asia/Dhaka)")
+                    appendLine("Member: ${member?.nameBn ?: receipt.memberId}")
+                    appendLine("Loan: ${selectedLoan?.loanNumber ?: receipt.loanId}")
+                    appendLine("Amount: BDT ${"%.2f".format(receipt.amountPoisha / 100.0)}")
+                    appendLine(if (bengali) "এটি ডিভাইসে সংরক্ষিত অফলাইন রসিদ।" else "Offline receipt stored on this device.")
+                }
+                AlertDialog(
+                    onDismissRequest = { selectedReceipt = null },
+                    title = { Text(if (bengali) "আদায়ের রসিদ" else "Collection receipt") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(receipt.receiptNumber, style = MaterialTheme.typography.titleSmall)
+                            Text(if (bengali) "তারিখ" else "Date")
+                            Text(receiptDate)
+                            Text(if (bengali) "সদস্য" else "Member")
+                            Text(member?.nameBn ?: receipt.memberId)
+                            Text(if (bengali) "ঋণ নম্বর" else "Loan number")
+                            Text(selectedLoan?.loanNumber ?: receipt.loanId)
+                            Text(if (bengali) "আদায়ের পরিমাণ" else "Collected amount")
+                            Text("BDT ${"%.2f".format(receipt.amountPoisha / 100.0)}",
+                                style = MaterialTheme.typography.titleMedium)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "UOMS ${receipt.receiptNumber}")
+                                putExtra(Intent.EXTRA_TEXT, receiptText)
+                            }
+                            context.startActivity(Intent.createChooser(intent,
+                                if (bengali) "রসিদ শেয়ার করুন" else "Share receipt"))
+                        }) { Text(if (bengali) "শেয়ার" else "Share") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { selectedReceipt = null }) {
+                            Text(if (bengali) "বন্ধ" else "Close")
+                        }
+                    }
+                )
             }
             notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         }
