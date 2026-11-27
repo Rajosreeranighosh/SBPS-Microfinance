@@ -95,7 +95,7 @@ internal fun AccountingReportsScreen(bengali: Boolean, onBack: () -> Unit) {
     val selectedAccount = domainAccounts.firstOrNull { it.id == selectedAccountId }
         ?: domainAccounts.firstOrNull()
     val range = parsedRange.getOrNull()
-    val reportResult = remember(reportType, selectedAccount, domainAccounts, entries, range) {
+    val reportResult = remember(reportType, selectedAccount, domainAccounts, entries, range, transferReport) {
         runCatching {
             require(range != null) { "Enter valid dates in YYYY-MM-DD format" }
             when (reportType) {
