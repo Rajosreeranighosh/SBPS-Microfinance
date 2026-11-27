@@ -680,6 +680,20 @@ interface LoanDao {
         insertCashDayClosing(closing)
         insertOutbox(event)
     }
+    @Query("SELECT * FROM ledger_account_mappings WHERE organizationId = :org AND mappingKey = :key LIMIT 1")
+    suspend fun operationalMapping(org: String, key: String): LedgerAccountMappingEntity?
+
+    @Query("SELECT * FROM ledger_account_heads WHERE organizationId = :org AND id = :id AND isActive = 1 LIMIT 1")
+    suspend fun operationalAccount(org: String, id: String): LedgerAccountHeadEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOperationalJournalEntry(entry: LedgerJournalEntryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOperationalJournalLines(lines: List<LedgerJournalLineEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOperationalJournalOutbox(event: OutboxEntity)
     @Query("SELECT * FROM loan_products WHERE organizationId = :organizationId ORDER BY code")
     fun observeProducts(organizationId: String): Flow<List<LoanProductEntity>>
 
@@ -864,6 +878,21 @@ interface LoanDao {
         insertLoan(loan)
         insertInstallments(installments)
         insertCashMovement(disbursementCashMovement)
+        postOperationalJournal(
+            organizationId = loan.organizationId,
+            branchId = loan.branchId,
+            occurredAtEpochMs = loan.disbursedAtEpochMs,
+            reference = loan.loanNumber,
+            narration = "Loan disbursement",
+            idempotencyKey = "operational:LOAN_DISBURSEMENT:${loan.id}",
+            sourceType = "LOAN_DISBURSEMENT",
+            sourceId = loan.id,
+            requiredRoles = listOf("CASH_OR_BANK", "LOAN_PRINCIPAL_RECEIVABLE"),
+            postings = listOf(
+                Triple("LOAN_PRINCIPAL_RECEIVABLE", loan.principalPoisha, 0L),
+                Triple("CASH_OR_BANK", 0L, loan.principalPoisha)
+            )
+        )
         check(markApplicationDisbursed(applicationId) == 1)
         insertOutbox(event)
     }
@@ -991,9 +1020,72 @@ interface LoanDao {
         }
         insertRepayment(repayment.copy(outstandingAfterPoisha = remaining))
         insertRepaymentAllocations(allocations)
+        val interestTotal = allocations.fold(0L) { total, item -> Math.addExact(total, item.interestPoisha) }
+        val repaymentPostings = buildList {
+            add(Triple("CASH_OR_BANK", repayment.amountPoisha, 0L))
+            if (principalTotal > 0L) add(Triple("LOAN_PRINCIPAL_RECEIVABLE", 0L, principalTotal))
+            if (interestTotal > 0L) add(Triple("LOAN_INTEREST_INCOME", 0L, interestTotal))
+        }
+        postOperationalJournal(
+            organizationId = repayment.organizationId,
+            branchId = repayment.branchId,
+            occurredAtEpochMs = repayment.occurredAtEpochMs,
+            reference = repayment.receiptNumber,
+            narration = "Loan repayment collection",
+            idempotencyKey = "operational:LOAN_REPAYMENT:${repayment.id}",
+            sourceType = "LOAN_REPAYMENT",
+            sourceId = repayment.id,
+            requiredRoles = listOf("CASH_OR_BANK", "LOAN_PRINCIPAL_RECEIVABLE", "LOAN_INTEREST_INCOME"),
+            postings = repaymentPostings
+        )
         insertOutbox(event)
     }
 
+}
+
+
+/**
+ * Posts an operational journal inside the caller transaction.
+ * No mappings means legacy/demo mode; partial role configuration is rejected.
+ */
+private suspend fun LoanDao.postOperationalJournal(
+    organizationId: String, branchId: String, occurredAtEpochMs: Long,
+    reference: String, narration: String, idempotencyKey: String,
+    sourceType: String, sourceId: String, requiredRoles: List<String>,
+    postings: List<Triple<String, Long, Long>>
+) {
+    val mappings = requiredRoles.associateWith { operationalMapping(organizationId, it) }
+    if (mappings.values.all { it == null }) return
+    require(mappings.values.all { it != null }) { "Configure every required accounting role before posting this transaction" }
+    val accountIds = mappings.mapValues { (_, mapping) -> mapping!!.accountHeadId }
+    val expectedClasses = mapOf("CASH_OR_BANK" to "ASSET", "LOAN_PRINCIPAL_RECEIVABLE" to "ASSET", "LOAN_INTEREST_INCOME" to "INCOME")
+    val accounts = accountIds.mapValues { (_, accountId) -> operationalAccount(organizationId, accountId) ?: error("A mapped account is inactive or unavailable") }
+    requiredRoles.forEach { role ->
+        val account = accounts[role] ?: error("Mapped account missing for $role")
+        require(account.accountClass == expectedClasses[role]) { "Mapped account has the wrong class for $role" }
+        if (role == "CASH_OR_BANK") require(account.isCashOrBank) { "Cash/bank role must map to a cash or bank account" }
+    }
+    val resolvedLines = postings.map { (role, debit, credit) ->
+        require(role in requiredRoles && debit >= 0L && credit >= 0L && ((debit == 0L) xor (credit == 0L))) { "Invalid operational journal line" }
+        Triple(accountIds.getValue(role), debit, credit)
+    }
+    require(resolvedLines.size >= 2) { "Operational journal needs at least two lines" }
+    val debitTotal = resolvedLines.fold(0L) { total, line -> Math.addExact(total, line.second) }
+    val creditTotal = resolvedLines.fold(0L) { total, line -> Math.addExact(total, line.third) }
+    require(debitTotal > 0L && debitTotal == creditTotal) { "Operational journal is not balanced" }
+    val journalId = UUID.randomUUID().toString()
+    val entry = LedgerJournalEntryEntity(id = journalId, organizationId = organizationId, branchId = branchId,
+        occurredAtEpochMs = occurredAtEpochMs, reference = reference, narration = narration,
+        idempotencyKey = idempotencyKey, sourceType = sourceType, sourceId = sourceId)
+    val lines = resolvedLines.map { (accountId, debit, credit) ->
+        LedgerJournalLineEntity(organizationId = organizationId, branchId = branchId, journalEntryId = journalId,
+            accountHeadId = accountId, occurredAtEpochMs = occurredAtEpochMs, debitPoisha = debit, creditPoisha = credit)
+    }
+    insertOperationalJournalEntry(entry)
+    insertOperationalJournalLines(lines)
+    insertOperationalJournalOutbox(OutboxEntity(organizationId = organizationId, aggregateType = "JOURNAL_ENTRY",
+        aggregateId = journalId, eventType = "JOURNAL_POSTED",
+        payloadJson = """{"sourceType":"$sourceType","sourceId":"$sourceId"}"""))
 }
 
 
