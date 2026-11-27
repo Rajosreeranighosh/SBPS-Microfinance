@@ -64,7 +64,7 @@ class RepaymentAllocationPlannerTest {
         )
         assertEquals(350L, plan.allocatedPoisha)
         assertEquals(350L, plan.allocations.single().totalPoisha)
-        assertEquals(150L, plan.allocations.single().interestPoisha)
+        assertEquals(250L, plan.allocations.single().interestPoisha)
         assertEquals(100L, plan.allocations.single().principalPoisha)
     }
 
