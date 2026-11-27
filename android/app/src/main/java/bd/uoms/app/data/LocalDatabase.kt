@@ -349,6 +349,8 @@ data class BranchCashDayClosingEntity(
     val expensesPoisha: Long = 0L,
     val bankDepositsPoisha: Long = 0L,
     val bankWithdrawalsPoisha: Long = 0L,
+    val transferInsPoisha: Long = 0L,
+    val transferOutsPoisha: Long = 0L,
     val expectedClosingPoisha: Long,
     val countedClosingPoisha: Long,
     val variancePoisha: Long,
@@ -651,12 +653,15 @@ interface LoanDao {
         require(closing.loanCollectionsPoisha >= 0 && closing.savingsDepositsPoisha >= 0 &&
             closing.savingsWithdrawalsPoisha >= 0 && closing.expensesPoisha >= 0 &&
             closing.bankDepositsPoisha >= 0 && closing.bankWithdrawalsPoisha >= 0)
+        require(closing.transferInsPoisha >= 0 && closing.transferOutsPoisha >= 0)
         val cashIn = Math.addExact(
-            Math.addExact(closing.loanCollectionsPoisha, closing.savingsDepositsPoisha),
-            closing.bankWithdrawalsPoisha
+            Math.addExact(Math.addExact(closing.loanCollectionsPoisha, closing.savingsDepositsPoisha),
+                closing.bankWithdrawalsPoisha), closing.transferInsPoisha
         )
-        val cashOut = Math.addExact(closing.savingsWithdrawalsPoisha,
-            Math.addExact(closing.expensesPoisha, closing.bankDepositsPoisha))
+        val cashOut = Math.addExact(
+            Math.addExact(closing.savingsWithdrawalsPoisha, closing.expensesPoisha),
+            Math.addExact(closing.bankDepositsPoisha, closing.transferOutsPoisha)
+        )
         val expected = Math.addExact(closing.openingCashPoisha, Math.subtractExact(cashIn, cashOut))
         require(expected == closing.expectedClosingPoisha)
         require(Math.subtractExact(closing.countedClosingPoisha, expected) == closing.variancePoisha)
@@ -967,7 +972,7 @@ interface LoanDao {
         MemberEntity::class, CenterEntity::class, FieldOfficerEntity::class,
         MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, OutboxEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1123,6 +1128,13 @@ abstract class LocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE branch_cash_day_closings ADD COLUMN transferInsPoisha INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE branch_cash_day_closings ADD COLUMN transferOutsPoisha INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile private var INSTANCE: LocalDatabase? = null
 
         fun get(context: Context): LocalDatabase =
@@ -1131,7 +1143,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { INSTANCE = it }
             }
     }
 }
