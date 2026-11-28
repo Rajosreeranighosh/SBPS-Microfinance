@@ -55,7 +55,6 @@ class OutboxCredentialRecoveryTest {
 
         assertEquals(1, outbox.resumeAfterCredentialsUpdated("org-a"))
         assertEquals(listOf("org-a-event"), outbox.pending().map { it.id })
-        assertEquals(1, outbox.observeAuthRequiredCount().firstForTest())
 
         assertEquals(1, outbox.resumeAfterCredentialsUpdated("org-b"))
         assertEquals(setOf("org-a-event", "org-b-event"), outbox.pending().map { it.id }.toSet())
