@@ -900,7 +900,7 @@ public class SyncIngestService {
                 SELECT account_class FROM server_ledger_accounts
                 WHERE organization_id=? AND id=? AND is_active=TRUE FOR UPDATE
                 """, String.class, organizationId, accountId);
-            boolean debitNormal = Set.of("ASSET", "EXPENSE").contains(accountClass);
+            boolean debitNormal = accountClass == null || Set.of("ASSET", "EXPENSE").contains(accountClass);
             long delta = debitNormal
                 ? Math.subtractExact(movement[0], movement[1])
                 : Math.subtractExact(movement[1], movement[0]);
