@@ -31,6 +31,16 @@ class OutboxSyncWorker(
                 pullChanges(credentials)
                 pullBranchTransfers(credentials)
                 Result.success()
+            } catch (_: SyncAuthenticationException) {
+                // No outbox event is pending to annotate. Stop this run rather than
+                // retrying forever with an expired token; the next credential update
+                // or scheduled sync can try again.
+                Result.success()
+            } catch (_: SyncPermanentException) {
+                // A forbidden/invalid pull is not a transient network failure.
+                Result.success()
+            } catch (_: IOException) {
+                Result.retry()
             } catch (_: Exception) {
                 Result.retry()
             }
@@ -79,6 +89,14 @@ class OutboxSyncWorker(
                     pullChanges(credentials)
                     pullBranchTransfers(credentials)
                     Result.success()
+                } catch (_: SyncAuthenticationException) {
+                    // Upload acknowledgements are already persisted as UPLOADED.
+                    // Do not retry the whole worker for an expired pull token.
+                    Result.success()
+                } catch (_: SyncPermanentException) {
+                    Result.success()
+                } catch (_: IOException) {
+                    Result.retry()
                 } catch (_: Exception) {
                     Result.retry()
                 }
