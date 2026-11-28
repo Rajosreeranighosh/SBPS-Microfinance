@@ -137,10 +137,8 @@ class PostgreSQLSyncIngestIntegrationTest {
             VALUES (?, ?, ?, 'CASH_ON_HAND', 'Cash on hand', 'ASSET', 10000)
             """, cashAccount, f.org(), f.branch());
 
-        SyncEventRequest firstEvent = cashExpenseEvent(f, UUID.randomUUID(), UUID.randomUUID(),
-            UUID.randomUUID(), "EXP-IT-1");
-        SyncEventRequest secondEvent = cashExpenseEvent(f, UUID.randomUUID(), UUID.randomUUID(),
-            UUID.randomUUID(), "EXP-IT-2");
+        SyncEventRequest firstEvent = cashExpenseEvent(f, UUID.randomUUID(), UUID.randomUUID(), "EXP-IT-1");
+        SyncEventRequest secondEvent = cashExpenseEvent(f, UUID.randomUUID(), UUID.randomUUID(), "EXP-IT-2");
         Jwt jwt = token(f);
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -195,7 +193,7 @@ class PostgreSQLSyncIngestIntegrationTest {
     }
 
     private static SyncEventRequest cashExpenseEvent(
-        Fixture f, UUID eventId, UUID movementId, UUID aggregateId, String idempotencyKey
+        Fixture f, UUID eventId, UUID movementId, String idempotencyKey
     ) throws Exception {
         var payload = MAPPER.createObjectNode()
             .put("branchId", f.branch().toString())
