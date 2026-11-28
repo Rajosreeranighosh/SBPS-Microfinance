@@ -44,9 +44,19 @@ Steps 10–12 have initial server-side loan disbursement, repayment and savings 
 
 ## PostgreSQL integration coverage (in progress)
 
-The server CI now provisions PostgreSQL 16 and runs a dedicated integration test that applies the complete Flyway chain (V001–V015) against that database. The test verifies the migration count, critical ledger/cash/sync tables, the JSONB event payload column, and critical branch/date paging indexes. It is deliberately skipped in local unit-test runs unless UOMS_IT_DATABASE_URL is configured. This is a migration/schema integration baseline; it does not yet exercise full multi-tenant financial posting, rollback, concurrency, or duplicate-event service flows. Those remain required before financial workflows are considered verified.
+The server CI now provisions PostgreSQL 16 and runs a dedicated integration test that applies the complete Flyway chain (V001–V015) against that database. The test verifies the migration count, critical ledger/cash/sync tables, the JSONB event payload column, and critical branch/date paging indexes. It is deliberately skipped in local unit-test runs unless UOMS_IT_DATABASE_URL is configured. The baseline also includes database-level financial constraint checks. Service-level retry, altered-payload conflict, and batch rollback coverage is now being added; concurrent multi-device posting and end-to-end financial rollback remain required before financial workflows are considered verified.
 
 
 ### PostgreSQL financial constraint tests
 
 The PostgreSQL integration suite now seeds an isolated organization, branch, active device, sync events, ledger accounts and journal entry inside a transaction. It verifies a sample journal's debit/credit totals, confirms PostgreSQL rejects a journal line with both debit and credit populated, and confirms a second cash close for the same branch/business date is rejected. Expected constraint failures are isolated with savepoints and the fixture transaction is rolled back. This exercises database constraints directly; service-level duplicate event delivery, rollback across full financial handlers, and concurrent posting tests remain follow-up work.
+
+
+### PostgreSQL sync-service integration tests
+
+A service-level integration test now constructs the real `SyncIngestService` over JDBC connected to PostgreSQL 16 and runs it inside real Spring JDBC transactions. It seeds isolated organization, branch, user, role and active-device fixtures. The test verifies that:
+- an identical retry of an already-applied member event returns the existing APPLIED state and creates only one server member and one sync-event row;
+- reusing the same organization/event ID with changed payload content returns CONFLICT and records one open idempotency-mismatch conflict without overwriting the original member;
+- a batch that processes a valid event and then encounters an event outside the token's branch scope rolls back the earlier event and member insert.
+
+The integration test is skipped unless `UOMS_IT_DATABASE_URL` is configured. CI verification is pending for this commit. Concurrent financial posting and rollback tests for journal-producing handlers remain open.
