@@ -2318,6 +2318,7 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val store = remember { SyncCredentialsStore(context) }
     val outboxDao = remember { LocalDatabase.get(context).outboxDao() }
+    val syncStatusDao = remember { LocalDatabase.get(context).syncStatusDao() }
     val pendingCount by outboxDao.observePendingCount().collectAsState(initial = 0)
     val syncedCount by outboxDao.observeSyncedCount().collectAsState(initial = 0)
     val uploadedCount by outboxDao.observeUploadedCount().collectAsState(initial = 0)
@@ -2331,6 +2332,7 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
     var deviceId by remember { mutableStateOf(existing?.deviceId ?: "") }
     var userId by remember { mutableStateOf(existing?.userId ?: "") }
     var accessToken by remember { mutableStateOf(existing?.accessToken ?: "") }
+    val syncStatus by syncStatusDao.observe(organizationId, branchId).collectAsState(initial = null)
     var message by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
 
@@ -2360,6 +2362,20 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
                     Text(if (bengali) "সিঙ্ক অবস্থা" else "Synchronization status", style = MaterialTheme.typography.titleMedium)
                     Text(if (bengali) "অপেক্ষমাণ: $pendingCount • সার্ভারে জমা: $uploadedCount • প্রয়োগ সম্পন্ন: $syncedCount" else "Pending: $pendingCount • Uploaded: $uploadedCount • Applied: $syncedCount")
                     Text(if (bengali) "দ্বন্দ্ব: $conflictCount • প্রত্যাখ্যাত: $rejectedCount • অনুমোদন দরকার: $authRequiredCount" else "Conflicts: $conflictCount • Rejected: $rejectedCount • Re-authentication: $authRequiredCount")
+                    val statusLabel = when (syncStatus?.status) {
+                        "SYNCING" -> if (bengali) "সিঙ্ক হচ্ছে" else "Syncing"
+                        "SYNCED" -> if (bengali) "সর্বশেষ সিঙ্ক সফল" else "Last sync succeeded"
+                        "QUEUED" -> if (bengali) "সিঙ্কের জন্য অপেক্ষমাণ" else "Queued for sync"
+                        "AUTH_REQUIRED" -> if (bengali) "পুনরায় পরিচয় যাচাই প্রয়োজন" else "Authentication required"
+                        "FORBIDDEN" -> if (bengali) "শাখার অনুমতি নেই" else "Branch access forbidden"
+                        "NETWORK_ERROR" -> if (bengali) "নেটওয়ার্ক সমস্যা — পুনরায় চেষ্টা হবে" else "Network issue — will retry"
+                        "ERROR" -> if (bengali) "সিঙ্কে ত্রুটি" else "Sync error"
+                        else -> if (bengali) "এখনও সিঙ্ক করা হয়নি" else "Not synchronized yet"
+                    }
+                    Text((if (bengali) "বর্তমান অবস্থা: " else "Current state: ") + statusLabel)
+                    syncStatus?.message?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = if (syncStatus?.status in setOf("AUTH_REQUIRED", "FORBIDDEN", "NETWORK_ERROR", "ERROR")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
                     if (conflictCount + rejectedCount + authRequiredCount > 0) {
                         Text(
                             if (bengali) "দ্বন্দ্ব বা প্রত্যাখ্যাত ইভেন্ট সমাধান না হওয়া পর্যন্ত পুনরায় পাঠানো হবে না।"
@@ -2391,6 +2407,7 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
                             val credentials = SyncCredentials(baseUrl, organizationId, branchId, deviceId, userId, accessToken)
                             store.save(credentials)
                             val resumed = outboxDao.resumeAfterCredentialsUpdated(credentials.organizationId)
+                            syncStatusDao.save(bd.uoms.app.data.SyncStatusEntity(credentials.organizationId, credentials.branchId, "QUEUED", "Credentials updated; synchronization queued."))
                             SyncScheduler.runNow(context)
                             message = if (bengali) {
                                 "সিঙ্ক পরিচয় সংরক্ষিত। $resumed টি অপেক্ষমাণ ইভেন্ট পুনরায় চালু হয়েছে।"
@@ -2409,6 +2426,9 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
             OutlinedButton(
                 onClick = {
                     store.clear()
+                    if (organizationId.isNotBlank() && branchId.isNotBlank()) {
+                        scope.launch { syncStatusDao.clear(organizationId, branchId) }
+                    }
                     accessToken = ""
                     message = if (bengali) "ডিভাইসের সিঙ্ক পরিচয় মুছে ফেলা হয়েছে।" else "Device sync credentials cleared."
                     isError = false
