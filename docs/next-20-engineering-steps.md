@@ -31,7 +31,8 @@ Steps 1–9 have implementation in progress or partial coverage. Steps 10–12 n
 
 ## Non-negotiable accounting rules
 
-- Money is represented as integer minor units (poisha), never floating point.
+- UOMS money is denominated in Bangladeshi Taka (৳), not poisha. Target storage is exact decimal Taka (NUMERIC(19,2) / BigDecimal), never binary floating point.
+- Legacy `_paisa` / `Poisha` fields and payloads must be migrated with a versioned, value-preserving database + Android Room + sync-contract migration before live financial data is accepted.
 - The server must not silently overwrite financial records.
 - An uploaded event is not a posted journal.
 - Every financial posting must be atomic, balanced and idempotent.
@@ -73,3 +74,8 @@ The PostgreSQL sync-service integration suite now submits two distinct 7,000-poi
 ### Concurrent loan repayment coverage
 
 Added a PostgreSQL integration scenario with two distinct 7,000-poisha repayments submitted concurrently against the same 10,000-poisha principal installment. The expected result is one APPLIED and one CONFLICT, 3,000 poisha remaining on both the loan and installment, one repayment/allocation, and a single 7,000-poisha balanced repayment journal. The test also checks the cash and loan-principal ledger account balances after posting. CI verification is pending.
+
+
+### Currency contract correction — Taka (৳)
+
+The product owner explicitly confirmed that all UOMS amounts must be in Bangladeshi Taka, not poisha. The architecture contract is now Taka-denominated with exact two-decimal precision. Inspection found the current implementation still uses legacy integer poisha fields (for example, `balance_paisa`, `principal_paisa`) and sync payload names (for example, `amountPoisha`, `principalPoisha`). These must not be relabelled or interpreted as Taka. A dedicated versioned migration is required across PostgreSQL, server calculations, Android Room data/migrations, and sync event schema versions. It must preserve every historical monetary value exactly and include regression tests for loan schedules, repayment allocation, cash, savings, journal balancing and reports. This migration is now a blocking priority ahead of further financial feature expansion; no live financial data should be accepted until it is complete and verified.
