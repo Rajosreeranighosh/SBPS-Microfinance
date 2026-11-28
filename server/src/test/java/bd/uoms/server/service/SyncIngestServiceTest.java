@@ -104,6 +104,7 @@ class SyncIngestServiceTest {
             .thenReturn(true, true, false, true);
         when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
             .thenReturn(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(1000000L);
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
         when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(
             java.util.Map.of("member_id", member, "product_id", product, "branch_id", branch,
@@ -283,6 +284,7 @@ class SyncIngestServiceTest {
         when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
             .thenReturn(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(1000000L);
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
         when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(
             java.util.Map.of("source_branch_id", source, "destination_branch_id", destination, "amount_paisa", 15000L));
