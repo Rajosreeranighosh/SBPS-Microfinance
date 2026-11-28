@@ -7,6 +7,7 @@ import bd.uoms.app.data.LocalDatabase
 import bd.uoms.app.data.BranchCashTransferEntity
 import bd.uoms.app.data.OutboxEntity
 import bd.uoms.app.data.SyncInboxEntity
+import bd.uoms.app.data.SyncStatusEntity
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -24,24 +25,32 @@ class OutboxSyncWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val credentials = SyncCredentialsStore(applicationContext).load() ?: return Result.success()
-        val dao = LocalDatabase.get(applicationContext).outboxDao()
+        val database = LocalDatabase.get(applicationContext)
+        val dao = database.outboxDao()
+        val statusDao = database.syncStatusDao()
+        statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "SYNCING", null))
         val pending = dao.pending(BATCH_LIMIT)
         if (pending.isEmpty()) {
             return try {
                 pullChanges(credentials)
                 pullBranchTransfers(credentials)
+                statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "SYNCED", "Synchronization completed"))
                 Result.success()
             } catch (_: SyncAuthenticationException) {
                 // No outbox event is pending to annotate. Stop this run rather than
                 // retrying forever with an expired token; the next credential update
                 // or scheduled sync can try again.
+                statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "AUTH_REQUIRED", "Access token expired or invalid. Update sync credentials."))
                 Result.success()
-            } catch (_: SyncPermanentException) {
+            } catch (exception: SyncPermanentException) {
                 // A forbidden/invalid pull is not a transient network failure.
+                statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "FORBIDDEN", exception.message ?: "Server authorization denied this branch."))
                 Result.success()
             } catch (_: IOException) {
+                statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "NETWORK_ERROR", "Network unavailable; synchronization will retry."))
                 Result.retry()
-            } catch (_: Exception) {
+            } catch (exception: Exception) {
+                statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "ERROR", exception.javaClass.simpleName))
                 Result.retry()
             }
         }
@@ -84,34 +93,45 @@ class OutboxSyncWorker(
                     }
                 }
             }
-            if (retryable) Result.retry() else {
+            if (retryable) {
+                statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "NETWORK_ERROR", "Some events were not acknowledged; synchronization will retry."))
+                Result.retry()
+            } else {
                 try {
                     pullChanges(credentials)
                     pullBranchTransfers(credentials)
+                    statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "SYNCED", "Synchronization completed"))
                     Result.success()
                 } catch (_: SyncAuthenticationException) {
                     // Upload acknowledgements are already persisted as UPLOADED.
-                    // Do not retry the whole worker for an expired pull token.
+                    statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "AUTH_REQUIRED", "Access token expired or invalid. Update sync credentials."))
                     Result.success()
-                } catch (_: SyncPermanentException) {
+                } catch (exception: SyncPermanentException) {
+                    statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "FORBIDDEN", exception.message ?: "Server authorization denied this branch."))
                     Result.success()
                 } catch (_: IOException) {
+                    statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "NETWORK_ERROR", "Network unavailable; synchronization will retry."))
                     Result.retry()
-                } catch (_: Exception) {
+                } catch (exception: Exception) {
+                    statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "ERROR", exception.javaClass.simpleName))
                     Result.retry()
                 }
             }
         } catch (exception: SyncAuthenticationException) {
             validEvents.forEach { dao.markAuthRequired(it.id, exception.message ?: "Authentication required") }
+            statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "AUTH_REQUIRED", "Access token expired or invalid. Update sync credentials."))
             Result.success()
         } catch (exception: SyncPermanentException) {
             validEvents.forEach { dao.markRejected(it.id, exception.message ?: "Server rejected batch") }
+            statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "FORBIDDEN", exception.message ?: "Server authorization denied this branch."))
             Result.success()
         } catch (exception: IOException) {
             validEvents.forEach { dao.recordFailure(it.id, "Network unavailable; retry scheduled") }
+            statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "NETWORK_ERROR", "Network unavailable; synchronization will retry."))
             Result.retry()
         } catch (exception: Exception) {
             validEvents.forEach { dao.recordFailure(it.id, "Sync attempt failed: ${exception.javaClass.simpleName}") }
+            statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "ERROR", exception.javaClass.simpleName))
             Result.retry()
         }
     }
