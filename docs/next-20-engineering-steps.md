@@ -60,3 +60,8 @@ A service-level integration test now constructs the real `SyncIngestService` ove
 - a batch that processes a valid event and then encounters an event outside the token's branch scope rolls back the earlier event and member insert.
 
 The integration test is skipped unless `UOMS_IT_DATABASE_URL` is configured. CI verification is pending for this commit. Concurrent financial posting and rollback tests for journal-producing handlers remain open.
+
+
+### Concurrent duplicate-delivery coverage
+
+The PostgreSQL sync-service integration suite now also starts two independent JDBC transactions behind a barrier and submits the same event concurrently. It asserts that both callers receive the applied acknowledgement while PostgreSQL retains exactly one sync-event row and one member row. This exercises the unique event key and `INSERT ... ON CONFLICT` idempotency path under contention. It is not a substitute for concurrent distinct financial postings, which still need dedicated journal-level tests. CI for this addition is pending.
