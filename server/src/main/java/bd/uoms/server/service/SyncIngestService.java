@@ -314,6 +314,11 @@ public class SyncIngestService {
             FROM server_journal_lines WHERE organization_id=? AND journal_entry_id=?
             """, Boolean.class, event.organizationId(), journalId);
         if (!Boolean.TRUE.equals(balanced)) throw new IllegalStateException("Loan repayment journal is not balanced");
+        Map<UUID, long[]> movements = new HashMap<>();
+        movements.put(cash, new long[]{amount, 0});
+        if (principal > 0) movements.put(loanPrincipal, new long[]{0, principal});
+        if (interest > 0) movements.put(interestIncome, new long[]{0, interest});
+        applyAccountMovements(event.organizationId(), movements);
     }
 
     private SyncBatchResponse.EventResult applyLoanDisbursement(SyncEventRequest event, UUID actorUserId) {
@@ -400,6 +405,10 @@ public class SyncIngestService {
         if (Boolean.TRUE.equals(alreadyDisbursed)) {
             return recordDomainConflict(event, actorUserId, "LOAN_ALREADY_DISBURSED", "Application or loan number has already been disbursed");
         }
+        if (!hasSufficientBalance(event.organizationId(), branchId, "CASH_ON_HAND", principal)) {
+            return recordDomainConflict(event, actorUserId, "INSUFFICIENT_BRANCH_CASH",
+                "Branch cash balance is insufficient for this loan disbursement");
+        }
         jdbc.update("""
             INSERT INTO server_loans
               (organization_id,id,branch_id,member_id,product_id,application_id,disbursement_event_id,
@@ -484,6 +493,12 @@ public class SyncIngestService {
         }
         if ("WITHDRAWAL".equals(type) && nextBalance < minimumBalance) {
             return recordDomainConflict(event, actorUserId, "SAVINGS_MINIMUM_BALANCE", "Withdrawal would breach the product minimum balance");
+        }
+        if ("WITHDRAWAL".equals(type)
+            && (!hasSufficientBalance(event.organizationId(), event.branchId(), "CASH_ON_HAND", amount)
+                || !hasSufficientBalance(event.organizationId(), event.branchId(), "SAVINGS_LIABILITY", amount))) {
+            return recordDomainConflict(event, actorUserId, "INSUFFICIENT_CASH_OR_SAVINGS_LIABILITY",
+                "Branch cash or recorded savings liability is insufficient for this withdrawal");
         }
         int inserted = jdbc.update("""
             INSERT INTO server_savings_transactions
@@ -756,6 +771,10 @@ public class SyncIngestService {
             if (!Boolean.TRUE.equals(branchesExist)) {
                 return recordTransferConflict(event, actorUserId, "TRANSFER_BRANCH_INVALID", "Source or destination branch is inactive or outside the organization");
             }
+            if (!hasSufficientBalance(event.organizationId(), sourceBranch, "CASH_ON_HAND", amount)) {
+                return recordTransferConflict(event, actorUserId, "INSUFFICIENT_BRANCH_CASH",
+                    "Source branch cash balance is insufficient; record or reconcile its opening cash first");
+            }
             int inserted = jdbc.update("""
                 INSERT INTO branch_transfer_sync
                   (organization_id,transfer_id,source_branch_id,destination_branch_id,amount_paisa,
@@ -857,6 +876,43 @@ public class SyncIngestService {
                 throw new IllegalStateException("Server journal is not balanced");
             }
         }
+        Map<UUID, long[]> movements = new HashMap<>();
+        movements.put(debitAccount, new long[]{amount, 0});
+        movements.put(creditAccount, new long[]{0, amount});
+        applyAccountMovements(event.organizationId(), movements);
+    }
+
+    private boolean hasSufficientBalance(UUID organizationId, UUID branchId, String accountCode, long amount) {
+        UUID accountId = ensureSystemAccount(organizationId, branchId, accountCode);
+        Long balance = jdbc.queryForObject("""
+            SELECT balance_paisa FROM server_ledger_accounts
+            WHERE organization_id=? AND id=? AND is_active=TRUE FOR UPDATE
+            """, Long.class, organizationId, accountId);
+        return balance != null && balance >= amount;
+    }
+
+    private void applyAccountMovements(UUID organizationId, Map<UUID, long[]> movements) {
+        List<UUID> accountIds = movements.keySet().stream()
+            .sorted(Comparator.comparing(UUID::toString)).toList();
+        for (UUID accountId : accountIds) {
+            long[] movement = movements.get(accountId);
+            String accountClass = jdbc.queryForObject("""
+                SELECT account_class FROM server_ledger_accounts
+                WHERE organization_id=? AND id=? AND is_active=TRUE FOR UPDATE
+                """, String.class, organizationId, accountId);
+            boolean debitNormal = Set.of("ASSET", "EXPENSE").contains(accountClass);
+            long delta = debitNormal
+                ? Math.subtractExact(movement[0], movement[1])
+                : Math.subtractExact(movement[1], movement[0]);
+            int updated = jdbc.update("""
+                UPDATE server_ledger_accounts
+                SET balance_paisa=balance_paisa+?
+                WHERE organization_id=? AND id=? AND balance_paisa+?>=0
+                """, delta, organizationId, accountId, delta);
+            if (updated != 1) {
+                throw new IllegalStateException("Insufficient normal-side balance for ledger account " + accountId);
+            }
+        }
     }
 
     private UUID ensureSystemAccount(UUID organizationId, UUID branchId, String code) {
@@ -867,10 +923,12 @@ public class SyncIngestService {
             case "SAVINGS_LIABILITY" -> "Member savings liability";
             case "LOAN_PRINCIPAL_RECEIVABLE" -> "Loan principal receivable";
             case "LOAN_INTEREST_INCOME" -> "Loan interest income";
+            case "OPENING_EQUITY" -> "Opening balance equity";
             default -> throw new IllegalArgumentException("Unsupported system account code");
         };
         String accountClass = Set.of("INTER_BRANCH_PAYABLE", "SAVINGS_LIABILITY").contains(code) ? "LIABILITY"
-            : "LOAN_INTEREST_INCOME".equals(code) ? "INCOME" : "ASSET";
+            : "LOAN_INTEREST_INCOME".equals(code) ? "INCOME"
+            : "OPENING_EQUITY".equals(code) ? "EQUITY" : "ASSET";
         jdbc.update("""
             INSERT INTO server_ledger_accounts
               (organization_id,branch_id,account_code,account_name,account_class,is_system)
