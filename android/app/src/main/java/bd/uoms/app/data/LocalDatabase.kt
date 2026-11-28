@@ -429,8 +429,8 @@ interface OutboxDao {
     @Query("UPDATE sync_outbox SET syncStatus = 'AUTH_REQUIRED', lastError = :error WHERE id = :eventId")
     suspend fun markAuthRequired(eventId: String, error: String)
 
-    @Query("UPDATE sync_outbox SET syncStatus = 'PENDING', lastError = NULL WHERE syncStatus = 'AUTH_REQUIRED'")
-    suspend fun resumeAfterCredentialsUpdated(): Int
+    @Query("UPDATE sync_outbox SET syncStatus = 'PENDING', lastError = NULL WHERE organizationId = :organizationId AND syncStatus = 'AUTH_REQUIRED'")
+    suspend fun resumeAfterCredentialsUpdated(organizationId: String): Int
 
     @Query("UPDATE sync_outbox SET attempts = attempts + 1, lastError = :error WHERE id = :eventId")
     suspend fun recordFailure(eventId: String, error: String)
