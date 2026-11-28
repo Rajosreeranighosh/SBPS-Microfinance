@@ -145,6 +145,7 @@ class PostgreSQLMigrationIntegrationTest {
                     assertEquals(new BigDecimal("123.45"), result.getBigDecimal(1),
                             "Updating a legacy amount must refresh its Taka shadow");
                 }
+                s.executeUpdate("UPDATE server_journal_lines SET credit_paisa=12345 WHERE organization_id='" + org + "' AND journal_entry_id='" + journal + "' AND account_id='" + creditAccount + "'");
                 try (ResultSet result = s.executeQuery("SELECT sum(debit_paisa),sum(credit_paisa) FROM server_journal_lines WHERE organization_id='" + org + "' AND journal_entry_id='" + journal + "'")) {
                     result.next();
                     assertEquals(result.getLong(1), result.getLong(2), "Posted journal debits must equal credits");
