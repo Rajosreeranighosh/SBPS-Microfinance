@@ -98,7 +98,8 @@ class PostgreSQLSyncIngestIntegrationTest {
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
 
-        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
             Future<SyncBatchResponse> first = pool.submit(() -> {
                 ready.countDown();
                 if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start barrier timed out");
@@ -114,6 +115,8 @@ class PostgreSQLSyncIngestIntegrationTest {
             start.countDown();
             assertEquals("APPLIED", first.get(30, TimeUnit.SECONDS).results().get(0).status());
             assertEquals("APPLIED", second.get(30, TimeUnit.SECONDS).results().get(0).status());
+        } finally {
+            pool.shutdownNow();
         }
 
         assertEquals(1, jdbc.queryForObject(
