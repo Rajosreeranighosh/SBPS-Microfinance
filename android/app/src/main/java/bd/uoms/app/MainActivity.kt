@@ -2386,15 +2386,22 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
             }
             Button(
                 onClick = {
-                    try {
-                        store.save(SyncCredentials(baseUrl, organizationId, branchId, deviceId, userId, accessToken))
-                        scope.launch { outboxDao.resumeAfterCredentialsUpdated() }
-                        SyncScheduler.runNow(context)
-                        message = if (bengali) "সিঙ্ক কনফিগারেশন নিরাপদে সংরক্ষিত হয়েছে।" else "Sync configuration saved securely. A sync attempt has been queued."
-                        isError = false
-                    } catch (e: Exception) {
-                        message = e.message ?: "Invalid sync configuration"
-                        isError = true
+                    scope.launch {
+                        try {
+                            val credentials = SyncCredentials(baseUrl, organizationId, branchId, deviceId, userId, accessToken)
+                            store.save(credentials)
+                            val resumed = outboxDao.resumeAfterCredentialsUpdated(credentials.organizationId)
+                            SyncScheduler.runNow(context)
+                            message = if (bengali) {
+                                "সিঙ্ক পরিচয় সংরক্ষিত। $resumed টি অপেক্ষমাণ ইভেন্ট পুনরায় চালু হয়েছে।"
+                            } else {
+                                "Credentials saved. $resumed authentication-blocked event(s) for this organization were resumed; sync queued."
+                            }
+                            isError = false
+                        } catch (e: Exception) {
+                            message = e.message ?: "Invalid sync configuration"
+                            isError = true
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
