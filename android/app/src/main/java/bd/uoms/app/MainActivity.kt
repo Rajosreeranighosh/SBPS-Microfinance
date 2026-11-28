@@ -753,7 +753,7 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                             ListItem(
                                 headlineContent = { Text(p.nameBn) },
                                 supportingContent = { Text("${p.code} • ${p.nameEn.orEmpty()} • ${p.annualRateBasisPoints / 100.0}%") },
-                                trailingContent = { Text("Money.formatPoisha(p.minimumBalancePoisha)}") }
+                                trailingContent = { Text("${Money.formatPoisha(p.minimumBalancePoisha)}") }
                             )
                         }
                     }
@@ -767,7 +767,7 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                             Column {
                                 ListItem(
                                     headlineContent = { Text("${a.accountNumber} • ${member?.nameBn ?: a.memberId}") },
-                                    supportingContent = { Text("${products.firstOrNull { it.id == a.productId }?.nameBn.orEmpty()} • ${if (bengali) "স্থিতি" else "Balance"}: Money.formatPoisha(a.balancePoisha)}") },
+                                    supportingContent = { Text("${products.firstOrNull { it.id == a.productId }?.nameBn.orEmpty()} • ${if (bengali) "স্থিতি" else "Balance"}: ${Money.formatPoisha(a.balancePoisha)}") },
                                     leadingContent = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) }
                                 )
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
@@ -826,7 +826,7 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                             OutlinedTextField(value = accountNo, onValueChange = { accountNo = it }, label = { Text(if (bengali) "হিসাব নম্বর *" else "Account number *") }, singleLine = true)
                         }
                         else -> {
-                            Text("${selectedAccount?.accountNumber.orEmpty()} • ${if (bengali) "বর্তমান স্থিতি" else "Current balance"} Money.formatPoisha((selectedAccount?.balancePoisha ?: 0L))}")
+                            Text("${selectedAccount?.accountNumber.orEmpty()} • ${if (bengali) "বর্তমান স্থিতি" else "Current balance"} ${Money.formatPoisha((selectedAccount?.balancePoisha ?: 0L))}")
                             OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text(if (bengali) "পরিমাণ (টাকা) *" else "Amount (BDT) *") }, singleLine = true)
                             Text(if (bengali) "টাকা পয়সায় রূপান্তর করে পূর্ণসংখ্যা হিসেবে সংরক্ষণ করা হবে।" else "Amounts are stored as integer poisha.")
                         }
@@ -891,7 +891,7 @@ private fun SavingsHistoryDialog(account: SavingsAccountEntity, bengali: Boolean
         title = { Text(if (bengali) "হিসাবের লেনদেন" else "Account transactions") },
         text = {
             Column(Modifier.heightIn(max = 420.dp)) {
-                Text("${account.accountNumber} • ${if (bengali) "বর্তমান স্থিতি" else "Balance"} Money.formatPoisha(account.balancePoisha)}")
+                Text("${account.accountNumber} • ${if (bengali) "বর্তমান স্থিতি" else "Balance"} ${Money.formatPoisha(account.balancePoisha)}")
                 Spacer(Modifier.height(8.dp))
                 if (transactions.isEmpty()) {
                     Text(if (bengali) "এখনও কোনো লেনদেন নেই।" else "No transactions recorded yet.")
@@ -903,9 +903,9 @@ private fun SavingsHistoryDialog(account: SavingsAccountEntity, bengali: Boolean
                                 supportingContent = { Text(java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(tx.occurredAtEpochMs))) },
                                 trailingContent = {
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text("Money.formatPoisha(tx.amountPoisha)}")
+                                        Text("${Money.formatPoisha(tx.amountPoisha)}")
                                         Text(if (bengali) "স্থিতি" else "Balance", style = MaterialTheme.typography.labelSmall)
-                                        Text("Money.formatPoisha(tx.balanceAfterPoisha)}", style = MaterialTheme.typography.labelMedium)
+                                        Text("${Money.formatPoisha(tx.balanceAfterPoisha)}", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             )
@@ -1001,7 +1001,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                             Column {
                                 ListItem(
                                     headlineContent = { Text("${application.applicationNumber} • ${member?.nameBn ?: application.memberId}") },
-                                    supportingContent = { Text("Money.formatPoisha(application.requestedPrincipalPoisha)} • ${application.requestedTermMonths} months • ${application.status}") },
+                                    supportingContent = { Text("${Money.formatPoisha(application.requestedPrincipalPoisha)} • ${application.requestedTermMonths} months • ${application.status}") },
                                     leadingContent = { Icon(Icons.Default.Description, contentDescription = null) }
                                 )
                                 if (application.status == "PENDING") {
@@ -1087,7 +1087,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                             val app = selectedApplication
                             val product = products.firstOrNull { it.id == app?.productId }
                             Text("${app?.applicationNumber.orEmpty()} • ${product?.nameBn.orEmpty()}")
-                            Text(if (bengali) "অনুমোদিত মূলধন: Money.formatPoisha((app?.approvedPrincipalPoisha ?: 0L))}" else "Approved principal: Money.formatPoisha((app?.approvedPrincipalPoisha ?: 0L))}")
+                            Text(if (bengali) "অনুমোদিত মূলধন: ${Money.formatPoisha((app?.approvedPrincipalPoisha ?: 0L))}" else "Approved principal: ${Money.formatPoisha((app?.approvedPrincipalPoisha ?: 0L))}")
                             OutlinedTextField(value = loanNumber, onValueChange = { loanNumber = it }, label = { Text(if (bengali) "ঋণ নম্বর *" else "Loan number *") }, singleLine = true)
                             OutlinedTextField(value = firstDueDate, onValueChange = { firstDueDate = it }, label = { Text(if (bengali) "প্রথম কিস্তির তারিখ (YYYY-MM-DD) *" else "First due date (YYYY-MM-DD) *") }, singleLine = true)
                             OutlinedTextField(value = periodCount, onValueChange = { periodCount = it }, label = { Text(if (bengali) "কিস্তির সংখ্যা *" else "Number of installments *") }, singleLine = true)
@@ -1095,7 +1095,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                             Text(if (bengali) "তারিখ ও পিরিয়ডের নিয়ম প্রতিষ্ঠান অনুমোদিত হতে হবে। সময় অঞ্চল: Asia/Dhaka।" else "Period count and annual convention must be institution-approved. Time zone: Asia/Dhaka.")
                         }
                         else -> {
-                            Text("${selectedApplication?.applicationNumber.orEmpty()} • Requested: Money.formatPoisha((selectedApplication?.requestedPrincipalPoisha ?: 0L))}")
+                            Text("${selectedApplication?.applicationNumber.orEmpty()} • Requested: ${Money.formatPoisha((selectedApplication?.requestedPrincipalPoisha ?: 0L))}")
                             OutlinedTextField(value = approvedAmount, onValueChange = { approvedAmount = it }, label = { Text(if (bengali) "অনুমোদিত টাকা (BDT)" else "Approved amount (BDT)") }, singleLine = true)
                             Text(if (bengali) "প্রত্যাখ্যান করতে অনুমোদিত টাকার ঘর খালি রাখুন।" else "Leave approved amount blank to reject.")
                         }
@@ -1764,8 +1764,8 @@ private fun LoanCollectionsPanel(
             Text(if (bengali) "আদায়ের জন্য কোনো বিতরণকৃত ঋণ নেই।" else "No disbursed loan is available for collection.")
         } else {
             Text(
-                if (bengali) "বকেয়া মূলধন: Money.formatPoisha(selectedLoan.outstandingPoisha)}"
-                else "Outstanding principal: Money.formatPoisha(selectedLoan.outstandingPoisha)}",
+                if (bengali) "বকেয়া মূলধন: ${Money.formatPoisha(selectedLoan.outstandingPoisha)}"
+                else "Outstanding principal: ${Money.formatPoisha(selectedLoan.outstandingPoisha)}",
                 style = MaterialTheme.typography.titleMedium
             )
             Text(if (bengali) "কিস্তির অবস্থা" else "Installment status", style = MaterialTheme.typography.titleSmall)
@@ -1777,7 +1777,7 @@ private fun LoanCollectionsPanel(
                         Text("${if (bengali) "কিস্তি" else "Installment"} ${item.installmentNumber} • ${item.status}")
                     },
                     supportingContent = {
-                        Text("${dueDate} • Money.formatPoisha(item.dueAmountPoisha)} / Money.formatPoisha(item.paidAmountPoisha)}")
+                        Text("${dueDate} • ${Money.formatPoisha(item.dueAmountPoisha)} / ${Money.formatPoisha(item.paidAmountPoisha)}")
                     }
                 )
             }
@@ -1864,13 +1864,13 @@ private fun LoanCollectionsPanel(
 
             if (showPreview && plan != null) {
                 Text(
-                    if (bengali) "বণ্টিত: Money.formatPoisha(plan.allocatedPoisha)} • অবণ্টিত: Money.formatPoisha(plan.unappliedPoisha)}"
-                    else "Allocated: Money.formatPoisha(plan.allocatedPoisha)} • Unapplied: Money.formatPoisha(plan.unappliedPoisha)}",
+                    if (bengali) "বণ্টিত: ${Money.formatPoisha(plan.allocatedPoisha)} • অবণ্টিত: ${Money.formatPoisha(plan.unappliedPoisha)}"
+                    else "Allocated: ${Money.formatPoisha(plan.allocatedPoisha)} • Unapplied: ${Money.formatPoisha(plan.unappliedPoisha)}",
                     style = MaterialTheme.typography.titleSmall
                 )
                 plan.allocations.forEach { allocation ->
                     Text(
-                        "${if (bengali) "কিস্তি" else "Installment"} ${allocation.installmentNumber}: P Money.formatPoisha(allocation.principalPoisha)} + I Money.formatPoisha(allocation.interestPoisha)}"
+                        "${if (bengali) "কিস্তি" else "Installment"} ${allocation.installmentNumber}: P ${Money.formatPoisha(allocation.principalPoisha)} + I ${Money.formatPoisha(allocation.interestPoisha)}"
                     )
                 }
                 val canPost = plan.allocations.isNotEmpty() && plan.unappliedPoisha == 0L &&
@@ -1972,7 +1972,7 @@ private fun LoanCollectionsPanel(
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp)) {
                             Text(repayment.receiptNumber, style = MaterialTheme.typography.titleSmall)
-                            Text("Money.formatPoisha(repayment.amountPoisha)} • " +
+                            Text("${Money.formatPoisha(repayment.amountPoisha)} • " +
                                 java.time.Instant.ofEpochMilli(repayment.occurredAtEpochMs)
                                     .atZone(ZoneId.of("Asia/Dhaka")).toLocalDate().toString())
                             Text(if (bengali) "বিস্তারিত দেখতে চাপ দিন" else "Tap to view receipt details",
@@ -1993,11 +1993,11 @@ private fun LoanCollectionsPanel(
                     appendLine("Date: $receiptDate (Asia/Dhaka)")
                     appendLine("Member: ${member?.nameBn ?: receipt.memberId}")
                     appendLine("Loan: ${selectedLoan?.loanNumber ?: receipt.loanId}")
-                    appendLine("Amount: Money.formatPoisha(receipt.amountPoisha)}")
+                    appendLine("Amount: ${Money.formatPoisha(receipt.amountPoisha)}")
                     val principalTotal = receiptAllocations.sumOf { it.principalPoisha }
                     val interestTotal = receiptAllocations.sumOf { it.interestPoisha }
-                    appendLine("Principal: Money.formatPoisha(principalTotal)}")
-                    appendLine("Interest: Money.formatPoisha(interestTotal)}")
+                    appendLine("Principal: ${Money.formatPoisha(principalTotal)}")
+                    appendLine("Interest: ${Money.formatPoisha(interestTotal)}")
                     receiptAllocations.forEach { allocation ->
                         appendLine("Installment ${allocation.installmentNumber}: P ${Money.formatPoisha(allocation.principalPoisha)} + I ${Money.formatPoisha(allocation.interestPoisha)}")
                     }
@@ -2016,10 +2016,10 @@ private fun LoanCollectionsPanel(
                             Text(if (bengali) "ঋণ নম্বর" else "Loan number")
                             Text(selectedLoan?.loanNumber ?: receipt.loanId)
                             Text(if (bengali) "আদায়ের পরিমাণ" else "Collected amount")
-                            Text("Money.formatPoisha(receipt.amountPoisha)}",
+                            Text("${Money.formatPoisha(receipt.amountPoisha)}",
                                 style = MaterialTheme.typography.titleMedium)
                             Text(if (bengali) "মূলধন / সুদ" else "Principal / interest")
-                            Text("Money.formatPoisha(receiptAllocations.sumOf { it.principalPoisha })} / Money.formatPoisha(receiptAllocations.sumOf { it.interestPoisha })}")
+                            Text("${Money.formatPoisha(receiptAllocations.sumOf { it.principalPoisha })} / ${Money.formatPoisha(receiptAllocations.sumOf { it.interestPoisha })}")
                             receiptAllocations.forEach { allocation ->
                                 Text("${if (bengali) "কিস্তি" else "Installment"} ${allocation.installmentNumber}: P ${Money.formatPoisha(allocation.principalPoisha)} + I ${Money.formatPoisha(allocation.interestPoisha)}")
                             }
