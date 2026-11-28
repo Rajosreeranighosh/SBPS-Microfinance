@@ -347,6 +347,48 @@ class SyncIngestServiceTest {
     }
 
     @Test
+    void acceptsDailyCashCloseOnlyWhenItMatchesServerLedger() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        UUID closeId = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+            .thenReturn(true, true);
+        when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
+            .thenReturn(UUID.randomUUID());
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
+            .thenReturn(10000L, 12000L);
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        var payload = new ObjectMapper().createObjectNode()
+            .put("branchId", branch.toString())
+            .put("businessDate", "2026-02-01")
+            .put("openingCashPoisha", 10000L)
+            .put("loanCollectionsPoisha", 2000L)
+            .put("savingsDepositsPoisha", 0L)
+            .put("savingsWithdrawalsPoisha", 0L)
+            .put("expensesPoisha", 0L)
+            .put("bankDepositsPoisha", 0L)
+            .put("bankWithdrawalsPoisha", 0L)
+            .put("transferInsPoisha", 0L)
+            .put("transferOutsPoisha", 0L)
+            .put("loanDisbursementsPoisha", 0L)
+            .put("expectedClosingPoisha", 12000L)
+            .put("countedClosingPoisha", 12000L)
+            .put("variancePoisha", 0L);
+        SyncEventRequest event = new SyncEventRequest(
+            UUID.randomUUID(), device, org, branch, "BRANCH_CASH_DAY_CLOSING", closeId,
+            "CASH_DAY_CLOSED", 1, Instant.parse("2026-02-01T18:00:00Z"), payload
+        );
+
+        SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
+            new SyncBatchRequest(List.of(event)));
+
+        assertEquals("APPLIED", response.results().get(0).status());
+        verify(jdbc).update(contains("INSERT INTO server_cash_day_closings"), any(Object[].class));
+    }
+
+    @Test
     void canonicalHashIgnoresNestedJsonObjectKeyOrder() throws Exception {
         UUID org = UUID.randomUUID();
         UUID user = UUID.randomUUID();
