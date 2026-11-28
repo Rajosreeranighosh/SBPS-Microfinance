@@ -100,6 +100,7 @@ class PostgreSQLMigrationIntegrationTest {
         java.util.UUID creditAccount = java.util.UUID.randomUUID();
         java.util.UUID journal = java.util.UUID.randomUUID();
         java.util.UUID closeEvent = java.util.UUID.randomUUID();
+        java.util.UUID duplicateCloseEvent = java.util.UUID.randomUUID();
         java.util.UUID closeId = java.util.UUID.randomUUID();
 
         try (Connection connection = DriverManager.getConnection(url, user, password)) {
@@ -126,9 +127,10 @@ class PostgreSQLMigrationIntegrationTest {
 
                 s.executeUpdate("INSERT INTO sync_events(organization_id,event_id,device_id,branch_id,aggregate_type,aggregate_id,event_type,schema_version,payload,payload_sha256,client_occurred_at) VALUES ('" + org + "','" + closeEvent + "','" + device + "','" + branch + "','CASH_CLOSE','" + closeId + "','CASH_DAY_CLOSED',1,'{}'::jsonb,decode(repeat('11',32),'hex'),now())");
                 s.executeUpdate("INSERT INTO server_cash_day_closings(organization_id,id,branch_id,event_id,business_date,opening_cash_paisa,expected_closing_paisa,counted_closing_paisa,variance_paisa,occurred_at) VALUES ('" + org + "','" + closeId + "','" + branch + "','" + closeEvent + "','2026-11-28',10000,12000,11500,-500,now())");
+                s.executeUpdate("INSERT INTO sync_events(organization_id,event_id,device_id,branch_id,aggregate_type,aggregate_id,event_type,schema_version,payload,payload_sha256,client_occurred_at) VALUES ('" + org + "','" + duplicateCloseEvent + "','" + device + "','" + branch + "','CASH_CLOSE','" + java.util.UUID.randomUUID() + "','CASH_DAY_CLOSED',1,'{}'::jsonb,decode(repeat('22',32),'hex'),now())");
                 java.sql.Savepoint closeConstraint = connection.setSavepoint();
                 assertThrows(java.sql.SQLException.class, () -> s.executeUpdate(
-                        "INSERT INTO server_cash_day_closings(organization_id,id,branch_id,event_id,business_date,opening_cash_paisa,expected_closing_paisa,counted_closing_paisa,variance_paisa,occurred_at) VALUES ('" + org + "','" + java.util.UUID.randomUUID() + "','" + branch + "','" + closeEvent + "','2026-11-28',10000,12000,12000,0,now())"),
+                        "INSERT INTO server_cash_day_closings(organization_id,id,branch_id,event_id,business_date,opening_cash_paisa,expected_closing_paisa,counted_closing_paisa,variance_paisa,occurred_at) VALUES ('" + org + "','" + java.util.UUID.randomUUID() + "','" + branch + "','" + duplicateCloseEvent + "','2026-11-28',10000,12000,12000,0,now())"),
                         "Only one cash close per branch and business date is allowed");
                 connection.rollback(closeConstraint);
                 connection.rollback();
