@@ -904,13 +904,22 @@ public class SyncIngestService {
             long delta = debitNormal
                 ? Math.subtractExact(movement[0], movement[1])
                 : Math.subtractExact(movement[1], movement[0]);
-            int updated = jdbc.update("""
-                UPDATE server_ledger_accounts
-                SET balance_paisa=balance_paisa+?
-                WHERE organization_id=? AND id=? AND balance_paisa+?>=0
-                """, delta, organizationId, accountId, delta);
-            if (updated != 1) {
-                throw new IllegalStateException("Insufficient normal-side balance for ledger account " + accountId);
+            int updated;
+            if (delta < 0) {
+                updated = jdbc.update("""
+                    UPDATE server_ledger_accounts
+                    SET balance_paisa=balance_paisa+?
+                    WHERE organization_id=? AND id=? AND balance_paisa>=?
+                    """, delta, organizationId, accountId, Math.negateExact(delta));
+                if (updated != 1) {
+                    throw new IllegalStateException("Insufficient normal-side balance for ledger account " + accountId);
+                }
+            } else {
+                updated = jdbc.update("""
+                    UPDATE server_ledger_accounts SET balance_paisa=balance_paisa+?
+                    WHERE organization_id=? AND id=?
+                    """, delta, organizationId, accountId);
+                if (updated != 1) throw new IllegalStateException("Ledger account balance update failed");
             }
         }
     }
