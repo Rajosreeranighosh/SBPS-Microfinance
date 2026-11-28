@@ -37,12 +37,17 @@ Android (Kotlin / Compose)
 9. Audit trail, notifications and data export
 
 ## Financial invariants
-- Store BDT amounts as integer poisha on Android; never use floating point for money.
+- UOMS monetary amounts are denominated and entered in Bangladeshi Taka (BDT / ৳), not poisha.
+- Persist Taka values with exact decimal arithmetic (PostgreSQL NUMERIC(19,2), Java BigDecimal, and an equivalent exact Android representation); never use binary floating point for money.
+- API event contracts, receipts, reports, statements, and user interfaces express amounts in Taka. Do not expose poisha-named amount fields in new contracts.
+- A journal entry must balance exactly: total debits = total credits, enforced in the domain and database transaction.
 - Persist posted financial events as immutable records. Corrections use linked reversal entries, not edits/deletes.
-- A journal entry must balance: total debits = total credits, enforced in the domain and database transaction.
 - Every mutation has a UUID idempotency key and actor, organization, branch and device metadata.
 - No client may approve its own transaction where maker-checker policy applies.
 - Loan schedules must explicitly define rounding and day-count policy; do not silently alter installment amounts.
+
+### Currency migration gate
+The existing database and parts of the Android/server code still contain legacy integer fields and payload names ending in `_paisa` or `Poisha`. These are legacy implementation details, not the target UOMS currency contract. Before accepting live financial data, a versioned migration must convert stored values to Taka decimals, update all server queries and Android Room schemas/migrations, version the sync event payload contracts, and prove that historical balances, repayments, journals and reports retain their exact monetary value. Do not mix legacy and Taka amounts in one calculation or silently reinterpret existing records.
 
 ## Offline-first rules
 - Reads use Room as the source for the UI.
