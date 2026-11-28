@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import bd.uoms.app.sync.SyncCredentials
 import bd.uoms.app.sync.SyncCredentialsStore
 import bd.uoms.app.sync.SyncScheduler
+import bd.uoms.app.util.Money
 import androidx.room.withTransaction
 import bd.uoms.app.data.LocalDatabase
 import bd.uoms.app.data.MemberEntity
@@ -839,7 +840,7 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                         try {
                             when (dialog) {
                                 "PRODUCT" -> {
-                                    val minimum = (minBalance.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                                    val minimum = Money.parseTakaToPoisha(minBalance)
                                     val rateBps = (rate.toBigDecimal() * java.math.BigDecimal(100)).intValueExact()
                                     require(code.isNotBlank() && nameBn.isNotBlank() && minimum >= 0 && rateBps >= 0)
                                     val id = UUID.randomUUID().toString()
@@ -858,7 +859,7 @@ private fun SavingsManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                                 }
                                 else -> {
                                     val account = selectedAccount ?: error("Select account")
-                                    val poisha = (amount.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                                    val poisha = Money.parseTakaToPoisha(amount)
                                     require(poisha > 0)
                                     val product = products.firstOrNull { it.id == account.productId } ?: error("Product not found")
                                     val id = UUID.randomUUID().toString()
@@ -1119,7 +1120,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                                 "APPLICATION" -> {
                                     val member = selectedMember ?: error("Select a member")
                                     val product = selectedProduct ?: error("Select a loan product")
-                                    val poisha = (principal.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                                    val poisha = Money.parseTakaToPoisha(principal)
                                     require(poisha > 0 && appNumber.isNotBlank())
                                     val id = UUID.randomUUID().toString()
                                     val app = LoanApplicationEntity(id = id, organizationId = LOCAL_ORGANIZATION_ID, branchId = LOCAL_BRANCH_ID, memberId = member.id, productId = product.id, applicationNumber = appNumber.trim(), requestedPrincipalPoisha = poisha, requestedTermMonths = product.termMonths)
@@ -1197,7 +1198,7 @@ private fun LoanManagementScreen(bengali: Boolean, onBack: () -> Unit) {
                                 else -> {
                                     val app = selectedApplication ?: error("Select an application")
                                     val approved = approvedAmount.trim().takeIf { it.isNotEmpty() }?.let {
-                                        (it.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                                        Money.parseTakaToPoisha(it)
                                     }
                                     val payload = JSONObject().put("applicationId", app.id).put("approvedPrincipalPoisha", approved ?: JSONObject.NULL).toString()
                                     dao.reviewApplication(app.id, approved, OutboxEntity(organizationId = LOCAL_ORGANIZATION_ID, aggregateType = "LOAN_APPLICATION", aggregateId = app.id, eventType = if (approved == null) "LOAN_APPLICATION_REJECTED" else "LOAN_APPLICATION_APPROVED", payloadJson = payload))
@@ -1300,7 +1301,7 @@ private fun LoanCollectionsPanel(
     }
 
     val amountPoisha = runCatching {
-        (amountText.trim().toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+        Money.parseTakaToPoisha(amountText)
     }.getOrNull()
     val policy = componentOrder?.let { RepaymentAllocationPolicy(it) }
     val collectionAt = previewAtEpochMs ?: System.currentTimeMillis()
@@ -1433,7 +1434,7 @@ private fun LoanCollectionsPanel(
                         modifier = Modifier.fillMaxWidth())
                     cashMovementError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     val movementPoisha = runCatching {
-                        (cashMovementAmount.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                        Money.parseTakaToPoisha(cashMovementAmount)
                     }.getOrNull()
                     Button(
                         enabled = !isPostingCashMovement && movementPoisha != null && movementPoisha > 0 &&
@@ -1645,10 +1646,10 @@ private fun LoanCollectionsPanel(
                         label = { Text(if (bengali) "নোট (ঐচ্ছিক)" else "Notes (optional)") },
                         modifier = Modifier.fillMaxWidth())
                     val openingPoisha = runCatching {
-                        (openingCashText.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                        Money.parseTakaToPoisha(openingCashText)
                     }.getOrNull()
                     val countedPoisha = runCatching {
-                        (countedCashText.toBigDecimal() * java.math.BigDecimal(100)).longValueExact()
+                        Money.parseTakaToPoisha(countedCashText)
                     }.getOrNull()
                     val expectedPoisha = openingPoisha?.let {
                         runCatching {
@@ -2170,7 +2171,7 @@ private fun MemberKycEditorDialog(
                 dob = profile.dateOfBirth.orEmpty()
                 gender = profile.gender.orEmpty()
                 occupation = profile.occupation.orEmpty()
-                income = profile.monthlyIncomePoisha?.let { (it / 100.0).toString() }.orEmpty()
+                income = profile.monthlyIncomePoisha?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty()
                 nidMasked = profile.maskedNationalId.orEmpty()
                 presentAddress = profile.presentAddress.orEmpty()
                 permanentAddress = profile.permanentAddress.orEmpty()
@@ -2220,7 +2221,7 @@ private fun MemberKycEditorDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val incomePoisha = if (income.isBlank()) null else income.toDoubleOrNull()?.takeIf { it >= 0 }?.let { (it * 100).toLong() }
+                val incomePoisha = if (income.isBlank()) null else runCatching { Money.parseTakaToPoisha(income) }.getOrNull()
                 val share = nomineeShare.toIntOrNull()
                 if (income.isNotBlank() && incomePoisha == null) {
                     error = if (bengali) "সঠিক আয় লিখুন।" else "Enter a valid income."
