@@ -313,6 +313,40 @@ class SyncIngestServiceTest {
     }
 
     @Test
+    void postsBranchExpenseToBalancedLedgerAndStoresMovement() throws Exception {
+        UUID org = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        UUID movementId = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+            .thenReturn(true, true, true);
+        when(jdbc.queryForObject(anyString(), eq(UUID.class), any(Object[].class)))
+            .thenReturn(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(50000L);
+        when(jdbc.queryForObject(anyString(), eq(String.class), any(Object[].class))).thenReturn("EXPENSE");
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        var payload = new ObjectMapper().createObjectNode()
+            .put("branchId", branch.toString())
+            .put("movementType", "EXPENSE")
+            .put("amountPoisha", 2500L)
+            .put("description", "Office rent")
+            .put("idempotencyKey", "EXP-001");
+        SyncEventRequest event = new SyncEventRequest(
+            UUID.randomUUID(), device, org, branch, "BRANCH_CASH_MOVEMENT", movementId,
+            "CASH_MOVEMENT_POSTED", 1, Instant.parse("2026-02-01T10:00:00Z"), payload
+        );
+
+        SyncBatchResponse response = service.ingest(jwt(org, user, device, branch),
+            new SyncBatchRequest(List.of(event)));
+
+        assertEquals("APPLIED", response.results().get(0).status());
+        verify(jdbc).update(contains("INSERT INTO server_cash_movements"), any(Object[].class));
+        verify(jdbc).update(contains("INSERT INTO server_journal_lines"), any(Object[].class));
+    }
+
+    @Test
     void canonicalHashIgnoresNestedJsonObjectKeyOrder() throws Exception {
         UUID org = UUID.randomUUID();
         UUID user = UUID.randomUUID();
