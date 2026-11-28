@@ -38,7 +38,7 @@ class PostgreSQLMigrationIntegrationTest {
             try (ResultSet result = statement.executeQuery(
                     "SELECT count(*) FROM flyway_schema_history WHERE success = TRUE")) {
                 result.next();
-                assertEquals(15, result.getInt(1), "Expected V001 through V015 to be applied");
+                assertEquals(16, result.getInt(1), "Expected V001 through V016 to be applied");
             }
 
             Set<String> requiredTables = Set.of(
@@ -51,6 +51,23 @@ class PostgreSQLMigrationIntegrationTest {
                         "SELECT to_regclass('public." + table + "')")) {
                     assertTrue(result.next() && result.getString(1) != null,
                             "Missing migrated table: " + table);
+                }
+            }
+
+            Set<String> requiredTakaColumns = Set.of(
+                    "server_journal_lines.debit_taka",
+                    "server_journal_lines.credit_taka",
+                    "server_ledger_accounts.balance_taka",
+                    "server_cash_movements.amount_taka",
+                    "server_cash_day_closings.variance_taka");
+            for (String qualifiedColumn : requiredTakaColumns) {
+                String[] parts = qualifiedColumn.split("\\.");
+                try (ResultSet result = statement.executeQuery(
+                        "SELECT to_regclass('public." + parts[0] + "') IS NOT NULL AND EXISTS (" +
+                        "SELECT 1 FROM information_schema.columns WHERE table_schema='public' " +
+                        "AND table_name='" + parts[0] + "' AND column_name='" + parts[1] + "')")) {
+                    assertTrue(result.next() && result.getBoolean(1),
+                            "Missing Taka migration column: " + qualifiedColumn);
                 }
             }
 
@@ -80,7 +97,7 @@ class PostgreSQLMigrationIntegrationTest {
             }
         }
     }
- 
+
     @Test
     void postgresEnforcesLedgerAndCashCloseIntegrityConstraints() throws Exception {
         String url = System.getenv("UOMS_IT_DATABASE_URL");
