@@ -509,10 +509,92 @@ public class SyncIngestService {
             "Cash movement and balanced journal posted");
     }
 
+    private SyncBatchResponse.EventResult applyCashDayClosing(SyncEventRequest event, UUID actorUserId) {
+        var p = event.payload();
+        try {
+            UUID branchId = UUID.fromString(p.path("branchId").asText());
+            java.time.LocalDate date = java.time.LocalDate.parse(p.path("businessDate").asText());
+            if (!branchId.equals(event.branchId()) || !"BRANCH_CASH_DAY_CLOSING".equals(event.aggregateType())) {
+                throw new IllegalArgumentException("Branch or aggregate mismatch");
+            }
+            long opening = requiredNonNegative(p, "openingCashPoisha");
+            long counted = requiredNonNegative(p, "countedClosingPoisha");
+            long expected = requiredNonNegative(p, "expectedClosingPoisha");
+            long variance = p.path("variancePoisha").asLong(Long.MIN_VALUE);
+            long[] components = new long[] {
+                requiredNonNegative(p, "loanCollectionsPoisha"), requiredNonNegative(p, "savingsDepositsPoisha"),
+                requiredNonNegative(p, "savingsWithdrawalsPoisha"), requiredNonNegative(p, "expensesPoisha"),
+                requiredNonNegative(p, "bankDepositsPoisha"), requiredNonNegative(p, "bankWithdrawalsPoisha"),
+                requiredNonNegative(p, "transferInsPoisha"), requiredNonNegative(p, "transferOutsPoisha"),
+                requiredNonNegative(p, "loanDisbursementsPoisha")
+            };
+            long cashIn = Math.addExact(Math.addExact(components[0], components[1]),
+                Math.addExact(components[5], components[6]));
+            long cashOut = Math.addExact(Math.addExact(components[2], components[3]),
+                Math.addExact(Math.addExact(components[4], components[7]), components[8]));
+            if (Math.addExact(opening, Math.subtractExact(cashIn, cashOut)) != expected
+                || Math.subtractExact(counted, expected) != variance) {
+                return recordDomainConflict(event, actorUserId, "CASH_CLOSE_ARITHMETIC_MISMATCH",
+                    "Cash closing totals or variance do not reconcile");
+            }
+
+            UUID cashAccount = ensureSystemAccount(event.organizationId(), branchId, "CASH_ON_HAND");
+            java.time.ZoneOffset dhaka = java.time.ZoneOffset.ofHours(6);
+            Timestamp start = Timestamp.from(date.atStartOfDay(dhaka).toInstant());
+            Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(dhaka).toInstant());
+            Long serverOpening = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(l.debit_paisa-l.credit_paisa),0)
+                FROM server_journal_lines l
+                JOIN server_journal_entries j ON j.organization_id=l.organization_id AND j.id=l.journal_entry_id
+                WHERE j.organization_id=? AND j.branch_id=? AND l.account_id=? AND j.occurred_at<?
+                """, Long.class, event.organizationId(), branchId, cashAccount, start);
+            Long serverExpected = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(l.debit_paisa-l.credit_paisa),0)
+                FROM server_journal_lines l
+                JOIN server_journal_entries j ON j.organization_id=l.organization_id AND j.id=l.journal_entry_id
+                WHERE j.organization_id=? AND j.branch_id=? AND l.account_id=? AND j.occurred_at<?
+                """, Long.class, event.organizationId(), branchId, cashAccount, end);
+            if (serverOpening == null || serverExpected == null || opening != serverOpening || expected != serverExpected) {
+                return recordDomainConflict(event, actorUserId, "CASH_CLOSE_LEDGER_MISMATCH",
+                    "Submitted opening or expected closing cash does not match the server ledger");
+            }
+            int inserted = jdbc.update("""
+                INSERT INTO server_cash_day_closings
+                  (organization_id,id,branch_id,event_id,business_date,opening_cash_paisa,
+                   expected_closing_paisa,counted_closing_paisa,variance_paisa,notes,occurred_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
+                """, event.organizationId(), event.aggregateId(), branchId, event.eventId(),
+                java.sql.Date.valueOf(date), opening, expected, counted, variance,
+                optionalText(p, "notes"), Timestamp.from(event.occurredAt()));
+            if (inserted != 1) {
+                return recordDomainConflict(event, actorUserId, "CASH_DAY_ALREADY_CLOSED",
+                    "This branch business date already has a cash closing");
+            }
+            jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+                event.organizationId(), event.eventId());
+            return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED",
+                variance == 0 ? "Cash day closed and reconciled with server ledger"
+                    : "Cash day closed with a recorded cash variance");
+        } catch (ArithmeticException | java.time.DateTimeException | IllegalArgumentException ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_CASH_DAY_CLOSING",
+                "Cash closing contains invalid dates, identifiers or amounts");
+        }
+    }
+
+    private long requiredNonNegative(com.fasterxml.jackson.databind.JsonNode payload, String field) {
+        if (!payload.has(field) || !payload.get(field).canConvertToLong()) {
+            throw new IllegalArgumentException("Missing or invalid " + field);
+        }
+        long value = payload.get(field).asLong();
+        if (value < 0) throw new IllegalArgumentException("Negative " + field);
+        return value;
+    }
+
     private SyncBatchResponse.EventResult applyFinancialEvent(SyncEventRequest event, UUID actorUserId) {
         if ("LOAN_DISBURSED".equals(event.eventType())) return applyLoanDisbursement(event, actorUserId);
         if ("REPAYMENT_POSTED".equals(event.eventType())) return applyLoanRepayment(event, actorUserId);
         if ("CASH_MOVEMENT_POSTED".equals(event.eventType())) return applyCashMovement(event, actorUserId);
+        if ("CASH_DAY_CLOSED".equals(event.eventType())) return applyCashDayClosing(event, actorUserId);
         if (!Set.of("SAVINGS_DEPOSIT", "SAVINGS_WITHDRAWAL").contains(event.eventType())) return null;
         var p = event.payload();
         UUID transactionId;
