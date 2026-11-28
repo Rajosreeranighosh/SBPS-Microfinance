@@ -117,15 +117,19 @@ class PostgreSQLMigrationIntegrationTest {
                     result.next();
                     assertEquals(result.getLong(1), result.getLong(2), "Posted journal debits must equal credits");
                 }
+                java.sql.Savepoint ledgerConstraint = connection.setSavepoint();
                 assertThrows(java.sql.SQLException.class, () -> s.executeUpdate(
                         "INSERT INTO server_journal_lines(organization_id,journal_entry_id,account_id,debit_paisa,credit_paisa) VALUES ('" + org + "','" + journal + "','" + debitAccount + "',100,100)"),
                         "A ledger line cannot contain both debit and credit");
+                connection.rollback(ledgerConstraint);
 
                 s.executeUpdate("INSERT INTO sync_events(organization_id,event_id,device_id,branch_id,aggregate_type,aggregate_id,event_type,schema_version,payload,payload_sha256,client_occurred_at) VALUES ('" + org + "','" + closeEvent + "','" + device + "','" + branch + "','CASH_CLOSE','" + closeId + "','CASH_DAY_CLOSED',1,'{}'::jsonb,decode(repeat('11',32),'hex'),now())");
                 s.executeUpdate("INSERT INTO server_cash_day_closings(organization_id,id,branch_id,event_id,business_date,opening_cash_paisa,expected_closing_paisa,counted_closing_paisa,variance_paisa,occurred_at) VALUES ('" + org + "','" + closeId + "','" + branch + "','" + closeEvent + "','2026-11-28',10000,12000,11500,-500,now())");
+                java.sql.Savepoint closeConstraint = connection.setSavepoint();
                 assertThrows(java.sql.SQLException.class, () -> s.executeUpdate(
                         "INSERT INTO server_cash_day_closings(organization_id,id,branch_id,event_id,business_date,opening_cash_paisa,expected_closing_paisa,counted_closing_paisa,variance_paisa,occurred_at) VALUES ('" + org + "','" + java.util.UUID.randomUUID() + "','" + branch + "','" + closeEvent + "','2026-11-28',10000,12000,12000,0,now())"),
                         "Only one cash close per branch and business date is allowed");
+                connection.rollback(closeConstraint);
                 connection.rollback();
             } catch (Exception failure) {
                 connection.rollback();
