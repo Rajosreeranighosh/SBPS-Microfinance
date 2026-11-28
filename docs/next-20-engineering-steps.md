@@ -45,3 +45,8 @@ Steps 10–12 have initial server-side loan disbursement, repayment and savings 
 ## PostgreSQL integration coverage (in progress)
 
 The server CI now provisions PostgreSQL 16 and runs a dedicated integration test that applies the complete Flyway chain (V001–V015) against that database. The test verifies the migration count, critical ledger/cash/sync tables, the JSONB event payload column, and critical branch/date paging indexes. It is deliberately skipped in local unit-test runs unless UOMS_IT_DATABASE_URL is configured. This is a migration/schema integration baseline; it does not yet exercise full multi-tenant financial posting, rollback, concurrency, or duplicate-event service flows. Those remain required before financial workflows are considered verified.
+
+
+### PostgreSQL financial constraint tests
+
+The PostgreSQL integration suite now seeds an isolated organization, branch, active device, sync events, ledger accounts and journal entry inside a transaction. It verifies a sample journal's debit/credit totals, confirms PostgreSQL rejects a journal line with both debit and credit populated, and confirms a second cash close for the same branch/business date is rejected. Expected constraint failures are isolated with savepoints and the fixture transaction is rolled back. This exercises database constraints directly; service-level duplicate event delivery, rollback across full financial handlers, and concurrent posting tests remain follow-up work.
