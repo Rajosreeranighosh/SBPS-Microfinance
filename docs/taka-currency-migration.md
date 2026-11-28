@@ -1,52 +1,38 @@
-# UOMS Taka (৳) currency migration plan
+# UOMS currency handling: poisha storage, Taka display
 
-## Decision
+## Approved decision
 
-The canonical UOMS monetary unit is Bangladeshi Taka (৳), stored and exchanged as exact decimal Taka with two fractional digits. Use PostgreSQL `NUMERIC(19,2)` and Java `BigDecimal`; do not use binary floating point or integer poisha as the canonical representation.
+UOMS keeps **integer poisha as the authoritative internal unit** for the database, accounting calculations, offline records and sync events.
 
-A value such as legacy `7000` in a `*_paisa` field represents **৳70.00**, not ৳7,000. Never rename a legacy field or payload without converting its value.
+- 100 poisha = ৳1.00
+- 500 poisha = ৳5.00
+- 1,000 poisha = ৳10.00
+- 12,345 poisha = ৳123.45
 
-## Repository inventory (2026-11-28)
+The app displays Bangladeshi Taka (৳) with exactly two decimal places. Users enter amounts in Taka; the app converts the entered decimal amount to integer poisha using exact decimal arithmetic and rejects values with more than two fractional digits. Never use binary floating point for money.
 
-### PostgreSQL/server
+## Implementation rules
 
-- Flyway migrations now include V016 (decimal Taka shadow columns) and V017 (legacy-write compatibility triggers).
-- V010 defines loan principal, installment, repayment and allocation amounts using `*_paisa BIGINT`.
-- V014 defines cash movement `amount_paisa BIGINT`.
-- V002 and later ledger schema use `debit_paisa` / `credit_paisa` and related balance fields.
-- `SyncIngestService` reads `amountPoisha`, `principalPoisha`, and `interestPoisha`, then posts integer values to legacy columns.
-- Cash, savings, loan application, loan product, loan schedule and daily cash close handlers also require a complete amount-field audit before schema conversion.
+1. Keep existing `*_paisa` / `*Poisha` database columns, Room properties and sync payload fields as the source of truth.
+2. Perform loan, installment, savings, collection, transfer, cash, ledger and report calculations using integer poisha. Check for overflow when adding or multiplying.
+3. Convert only at the UI boundary:
+   - Display: integer poisha / 100, formatted as `৳#,##0.00`.
+   - Input: parse a decimal Taka string exactly, multiply by 100, and require an exact integer result.
+4. Receipts, statements, balance sheets, receive-payment reports, income-expense reports and account-head ledgers must show Taka, never raw poisha.
+5. API and offline outbox retries must preserve the integer poisha value and event ID. Do not reinterpret a legacy poisha payload as Taka.
+6. Add tests for 0, 1, 99, 100, 101, 12345 poisha, large values, invalid precision, negative amounts where prohibited, overflow, and round-trip input/display.
 
-### Android/Room
+## V016/V017 database additions
 
-- `LocalDatabase.kt` includes monetary properties with legacy names such as `monthlyIncomePoisha`, `minimumBalancePoisha`, `balancePoisha`, `amountPoisha`, and `balanceAfterPoisha`.
-- These properties are persisted in Room and are serialized into offline outbox payloads. Room migration must preserve all existing records and queued events.
-- Audit every Kotlin source and Room migration for `Poisha`, `paisa`, integer arithmetic, report aggregation and formatting before changing entity types.
+V016 and V017 have been added to the repository and CI-tested. They introduce decimal Taka shadow columns and triggers that mirror legacy poisha writes into those columns. **These shadow columns are not authoritative and must not be used by application accounting, sync ingestion, or reporting.** The legacy poisha columns remain the source of truth.
 
-### Sync compatibility
+Do not proceed with a decimal-Taka database cutover, Room poisha-to-Taka migration, or Taka-denominated sync contract unless the product owner explicitly changes this decision. If shadow columns are retained, treat them as derived compatibility/display data only.
 
-- Existing event schema contracts and queued offline events use legacy integer-minor-unit names. Do not silently interpret those values as Taka.
-- Introduce explicit Taka-denominated event schema versions and server handlers.
-- Keep old schema versions available only for controlled migration/compatibility; reject ambiguous payloads. Devices must not upload new financial events until they advertise and use the Taka contract.
-- Existing pending outbox events must be migrated transactionally with the same value-preserving conversion, or held for explicit compatibility conversion; never multiply or divide twice on retries.
+## Financial safety gates
 
-## Required migration sequence
-
-1. Complete a source and schema inventory of every monetary column, payload field, Room entity, calculation, receipt and report.
-2. V016 adds decimal Taka shadow columns and backfills each legacy integer value by dividing by 100 exactly. V017 installs database triggers that keep every shadow value synchronized on legacy inserts and updates. During this phase, legacy poisha columns remain authoritative; do not allow new Taka-contract writers yet. Verify populated-data conversion, row counts, constraints, indexes and foreign keys before retiring old columns.
-3. Update server domain/service calculations to `BigDecimal` with explicit scale 2 and rounding rules. Use decimal SQL arithmetic and compare totals exactly.
-4. Version financial sync contracts. New payload fields must be explicitly Taka-denominated (for example `amountTaka` and allocation `principalTaka` / `interestTaka` as decimal strings); reject old/new field mixing.
-5. Add Room migration(s) that convert persisted monetary values and pending outbox payloads atomically. Update entity properties, calculators, DAOs and UI formatters.
-6. Add regression tests for loan schedule generation, partial/full/advance repayment allocation, savings, cash movements, ledger balance, balance sheet, receipts/payments and income/expense reports.
-7. Test migration with populated legacy PostgreSQL and Room fixtures, including interrupted migration/reopen, idempotent sync retry and offline queued events.
-8. Remove legacy fields only after all supported clients are upgraded and migration evidence is complete.
-
-## Compatibility phase (V017)\n\n- Every mapped legacy `*_paisa` write updates its matching `*_taka` value in the same database statement, including multi-column loan, journal and cash-close records.\n- SQL `NULL` legacy values remain `NULL` in the shadow field (for example, an unapproved loan principal).\n- The trigger intentionally treats legacy poisha as authoritative. Direct writes to Taka shadow columns are not a supported server contract until the server and event schemas are upgraded together.\n- Keep this compatibility layer until all old writers are retired; then make Taka columns authoritative and enforce appropriate `NOT NULL` constraints.\n\n## Financial safety gates
-
-- Exact conversion: legacy integer 12345 becomes Taka 123.45.
-- No data loss, double conversion, binary floating point or implicit unit inference.
-- Debit and credit totals remain equal to two decimal places.
-- Outstanding loan, installment, savings, cash and account balances reconcile before and after migration.
-- Existing event IDs and idempotency keys remain stable.
-- Do not accept live customer financial events until server, Room and sync-contract migrations all pass.
-- CI must run PostgreSQL migration tests and Android Room migration tests against populated legacy fixtures.
+- 100 poisha must always display as ৳1.00, and 12,345 poisha as ৳123.45.
+- No double conversion, rounding loss or mixed-unit arithmetic.
+- Debits and credits must balance in the same integer unit.
+- Loan outstanding, installment allocations, savings, cash and ledger balances must reconcile.
+- Offline queued events and idempotency keys must remain unchanged.
+- CI must cover conversion helpers, populated Room/PostgreSQL fixtures and financial regression tests.
