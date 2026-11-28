@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -38,7 +39,7 @@ class PostgreSQLMigrationIntegrationTest {
             try (ResultSet result = statement.executeQuery(
                     "SELECT count(*) FROM flyway_schema_history WHERE success = TRUE")) {
                 result.next();
-                assertEquals(16, result.getInt(1), "Expected V001 through V016 to be applied");
+                assertEquals(17, result.getInt(1), "Expected V001 through V017 to be applied");
             }
 
             Set<String> requiredTables = Set.of(
@@ -132,6 +133,18 @@ class PostgreSQLMigrationIntegrationTest {
                 s.executeUpdate("INSERT INTO server_ledger_accounts(id,organization_id,branch_id,account_code,account_name,account_class) VALUES ('" + creditAccount + "','" + org + "','" + branch + "','IT-INCOME','Integration income','INCOME')");
                 s.executeUpdate("INSERT INTO server_journal_entries(id,organization_id,branch_id,event_id,journal_type,narration,occurred_at) VALUES ('" + journal + "','" + org + "','" + branch + "','" + event + "','INTEGRATION_TEST','Balanced posting',now())");
                 s.executeUpdate("INSERT INTO server_journal_lines(organization_id,journal_entry_id,account_id,debit_paisa,credit_paisa) VALUES ('" + org + "','" + journal + "','" + debitAccount + "',10000,0),('" + org + "','" + journal + "','" + creditAccount + "',0,10000)");
+                try (ResultSet result = s.executeQuery("SELECT debit_taka,credit_taka FROM server_journal_lines WHERE organization_id='" + org + "' AND journal_entry_id='" + journal + "' ORDER BY debit_paisa DESC")) {
+                    assertTrue(result.next());
+                    assertEquals(new BigDecimal("100.00"), result.getBigDecimal(1),
+                            "Legacy 10000 poisha must be mirrored as ৳100.00");
+                    assertEquals(new BigDecimal("0.00"), result.getBigDecimal(2));
+                }
+                s.executeUpdate("UPDATE server_journal_lines SET debit_paisa=12345 WHERE organization_id='" + org + "' AND journal_entry_id='" + journal + "' AND account_id='" + debitAccount + "'");
+                try (ResultSet result = s.executeQuery("SELECT debit_taka FROM server_journal_lines WHERE organization_id='" + org + "' AND journal_entry_id='" + journal + "' AND account_id='" + debitAccount + "'")) {
+                    assertTrue(result.next());
+                    assertEquals(new BigDecimal("123.45"), result.getBigDecimal(1),
+                            "Updating a legacy amount must refresh its Taka shadow");
+                }
                 try (ResultSet result = s.executeQuery("SELECT sum(debit_paisa),sum(credit_paisa) FROM server_journal_lines WHERE organization_id='" + org + "' AND journal_entry_id='" + journal + "'")) {
                     result.next();
                     assertEquals(result.getLong(1), result.getLong(2), "Posted journal debits must equal credits");
