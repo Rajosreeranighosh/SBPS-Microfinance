@@ -69,3 +69,7 @@ The PostgreSQL sync-service integration suite now also starts two independent JD
 ### Concurrent financial posting coverage
 
 The PostgreSQL sync-service integration suite now submits two distinct 7,000-poisha branch-expense events concurrently against a seeded 10,000-poisha cash balance. The acceptance criteria are exactly one APPLIED result and one insufficient-cash CONFLICT, a remaining cash balance of 3,000 poisha, one cash-movement record, and a 7,000/7,000 debit-credit journal. This specifically exercises the row lock acquired by the cash-balance check and verifies that concurrent expense posting cannot overdraw branch cash. PostgreSQL CI verification is pending.
+
+### Concurrent loan repayment coverage
+
+Added a PostgreSQL integration scenario with two distinct 7,000-poisha repayments submitted concurrently against the same 10,000-poisha principal installment. The expected result is one APPLIED and one CONFLICT, 3,000 poisha remaining on both the loan and installment, one repayment/allocation, and a single 7,000-poisha balanced repayment journal. The test also checks the cash and loan-principal ledger account balances after posting. CI verification is pending.
