@@ -2374,7 +2374,7 @@ private fun SyncSettingsScreen(bengali: Boolean, onBack: () -> Unit) {
                     }
                     Text((if (bengali) "বর্তমান অবস্থা: " else "Current state: ") + statusLabel)
                     syncStatus?.message?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, color = if (syncStatus?.status in setOf("AUTH_REQUIRED", "FORBIDDEN", "NETWORK_ERROR", "ERROR")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text(it, color = if (syncStatus?.status?.let { it in setOf("AUTH_REQUIRED", "FORBIDDEN", "NETWORK_ERROR", "ERROR") } == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                     if (conflictCount + rejectedCount + authRequiredCount > 0) {
                         Text(
