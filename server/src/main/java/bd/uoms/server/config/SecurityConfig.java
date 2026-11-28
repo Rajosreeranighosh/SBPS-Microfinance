@@ -20,6 +20,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/sync/events").hasAuthority("SCOPE_sync:write")
                 .requestMatchers(HttpMethod.GET, "/api/v1/bootstrap", "/api/v1/sync/changes", "/api/v1/sync/transfers").hasAuthority("SCOPE_sync:read")
                 .requestMatchers("/api/v1/admin/devices/**").hasAuthority("SCOPE_devices:admin")
+                .requestMatchers("/api/v1/admin/branches/*/cash-opening").hasAuthority("SCOPE_finance:opening")
                 .anyRequest().authenticated())
             .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))
             .build();
