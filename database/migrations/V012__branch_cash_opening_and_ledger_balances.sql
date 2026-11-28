@@ -1,9 +1,6 @@
 -- Branch cash opening balances and normal-side ledger balance foundation.
 -- Existing journals remain immutable; opening entries are explicit non-sync journals.
 ALTER TABLE server_journal_entries ALTER COLUMN event_id DROP NOT NULL;
-ALTER TABLE server_journal_entries
-  DROP CONSTRAINT IF EXISTS server_journal_entries_organization_id_event_id_fkey;
-
 ALTER TABLE server_ledger_accounts
   ADD COLUMN balance_paisa BIGINT NOT NULL DEFAULT 0 CHECK (balance_paisa >= 0);
 
