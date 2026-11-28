@@ -438,9 +438,81 @@ public class SyncIngestService {
         return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED", "Loan disbursement, installment schedule and balanced journal posted");
     }
 
+    private SyncBatchResponse.EventResult applyCashMovement(SyncEventRequest event, UUID actorUserId) {
+        var p = event.payload();
+        String movementType = p.path("movementType").asText("");
+        long amount = p.path("amountPoisha").asLong(-1);
+        String idempotencyKey = p.path("idempotencyKey").asText("");
+        String description = p.path("description").asText("");
+        String counterparty = optionalText(p, "counterparty");
+        String referenceNumber = optionalText(p, "referenceNumber");
+        UUID payloadBranch;
+        try {
+            payloadBranch = UUID.fromString(p.path("branchId").asText());
+            if (!payloadBranch.equals(event.branchId()) || amount <= 0 || idempotencyKey.isBlank()
+                || description.isBlank() || !Set.of("EXPENSE", "BANK_DEPOSIT", "BANK_WITHDRAWAL").contains(movementType)
+                || !"BRANCH_CASH_MOVEMENT".equals(event.aggregateType())) {
+                throw new IllegalArgumentException();
+            }
+        } catch (Exception ex) {
+            return recordDomainConflict(event, actorUserId, "INVALID_CASH_MOVEMENT",
+                "Cash movement must contain a valid branch, supported type, positive amount, description and idempotency key");
+        }
+
+        String debitCode;
+        String creditCode;
+        String journalType;
+        String balanceAccount;
+        switch (movementType) {
+            case "EXPENSE" -> {
+                debitCode = "OPERATING_EXPENSE";
+                creditCode = "CASH_ON_HAND";
+                journalType = "EXPENSE_POSTED";
+                balanceAccount = "CASH_ON_HAND";
+            }
+            case "BANK_DEPOSIT" -> {
+                debitCode = "BANK_ACCOUNT";
+                creditCode = "CASH_ON_HAND";
+                journalType = "BANK_DEPOSIT";
+                balanceAccount = "CASH_ON_HAND";
+            }
+            case "BANK_WITHDRAWAL" -> {
+                debitCode = "CASH_ON_HAND";
+                creditCode = "BANK_ACCOUNT";
+                journalType = "BANK_WITHDRAWAL";
+                balanceAccount = "BANK_ACCOUNT";
+            }
+            default -> throw new IllegalStateException("Unsupported cash movement");
+        }
+        if (!hasSufficientBalance(event.organizationId(), event.branchId(), balanceAccount, amount)) {
+            return recordDomainConflict(event, actorUserId,
+                "INSUFFICIENT_" + ("BANK_ACCOUNT".equals(balanceAccount) ? "BANK_BALANCE" : "BRANCH_CASH"),
+                "The branch " + ("BANK_ACCOUNT".equals(balanceAccount) ? "bank" : "cash") + " balance is insufficient for this movement");
+        }
+        int inserted = jdbc.update("""
+            INSERT INTO server_cash_movements
+              (organization_id,id,branch_id,event_id,movement_type,amount_paisa,description,
+               counterparty,reference_number,idempotency_key,occurred_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT DO NOTHING
+            """, event.organizationId(), event.aggregateId(), event.branchId(), event.eventId(),
+            movementType, amount, description, counterparty, referenceNumber, idempotencyKey,
+            Timestamp.from(event.occurredAt()));
+        if (inserted != 1) {
+            return recordDomainConflict(event, actorUserId, "CASH_MOVEMENT_IDEMPOTENCY_CONFLICT",
+                "Cash movement ID or business idempotency key already exists");
+        }
+        postBalancedJournal(event, event.branchId(), journalType, debitCode, creditCode, amount, true);
+        jdbc.update("UPDATE sync_events SET processing_status='APPLIED' WHERE organization_id=? AND event_id=?",
+            event.organizationId(), event.eventId());
+        return new SyncBatchResponse.EventResult(event.eventId(), "APPLIED",
+            "Cash movement and balanced journal posted");
+    }
+
     private SyncBatchResponse.EventResult applyFinancialEvent(SyncEventRequest event, UUID actorUserId) {
         if ("LOAN_DISBURSED".equals(event.eventType())) return applyLoanDisbursement(event, actorUserId);
         if ("REPAYMENT_POSTED".equals(event.eventType())) return applyLoanRepayment(event, actorUserId);
+        if ("CASH_MOVEMENT_POSTED".equals(event.eventType())) return applyCashMovement(event, actorUserId);
         if (!Set.of("SAVINGS_DEPOSIT", "SAVINGS_WITHDRAWAL").contains(event.eventType())) return null;
         var p = event.payload();
         UUID transactionId;
@@ -933,11 +1005,14 @@ public class SyncIngestService {
             case "LOAN_PRINCIPAL_RECEIVABLE" -> "Loan principal receivable";
             case "LOAN_INTEREST_INCOME" -> "Loan interest income";
             case "OPENING_EQUITY" -> "Opening balance equity";
+            case "OPERATING_EXPENSE" -> "Operating expenses";
+            case "BANK_ACCOUNT" -> "Bank account";
             default -> throw new IllegalArgumentException("Unsupported system account code");
         };
         String accountClass = Set.of("INTER_BRANCH_PAYABLE", "SAVINGS_LIABILITY").contains(code) ? "LIABILITY"
             : "LOAN_INTEREST_INCOME".equals(code) ? "INCOME"
-            : "OPENING_EQUITY".equals(code) ? "EQUITY" : "ASSET";
+            : "OPENING_EQUITY".equals(code) ? "EQUITY"
+            : "OPERATING_EXPENSE".equals(code) ? "EXPENSE" : "ASSET";
         jdbc.update("""
             INSERT INTO server_ledger_accounts
               (organization_id,branch_id,account_code,account_name,account_class,is_system)
