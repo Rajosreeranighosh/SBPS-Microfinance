@@ -19,6 +19,11 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -80,6 +85,43 @@ class PostgreSQLSyncIngestIntegrationTest {
         assertEquals(1, jdbc.queryForObject(
             "SELECT count(*) FROM sync_conflicts WHERE organization_id=? AND event_id=? AND conflict_code='IDEMPOTENCY_KEY_PAYLOAD_MISMATCH' AND status='OPEN'",
             Integer.class, f.org(), eventId));
+    }
+
+    @Test
+    void concurrentIdenticalDeliveryCreatesOnlyOneAcceptedEvent() throws Exception {
+        Fixture f = fixture();
+        UUID memberId = UUID.randomUUID();
+        UUID eventId = UUID.randomUUID();
+        SyncEventRequest event = memberEvent(f, eventId, memberId,
+            Instant.parse("2026-11-28T02:20:00Z"), "MEM-IT-CONCURRENT", "Concurrent Member");
+        Jwt jwt = token(f);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<SyncBatchResponse> first = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start barrier timed out");
+                return transactions.execute(status -> service.ingest(jwt, new SyncBatchRequest(List.of(event))));
+            });
+            Future<SyncBatchResponse> second = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start barrier timed out");
+                return transactions.execute(status -> service.ingest(jwt, new SyncBatchRequest(List.of(event))));
+            });
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "Both workers should be ready");
+            start.countDown();
+            assertEquals("APPLIED", first.get(30, TimeUnit.SECONDS).results().get(0).status());
+            assertEquals("APPLIED", second.get(30, TimeUnit.SECONDS).results().get(0).status());
+        }
+
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT count(*) FROM sync_events WHERE organization_id=? AND event_id=?",
+            Integer.class, f.org(), eventId));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT count(*) FROM server_members WHERE organization_id=? AND id=?",
+            Integer.class, f.org(), memberId));
     }
 
     @Test
