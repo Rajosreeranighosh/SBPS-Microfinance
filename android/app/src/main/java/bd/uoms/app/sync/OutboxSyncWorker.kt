@@ -164,7 +164,8 @@ class OutboxSyncWorker(
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code == 401 || code == 403) throw SyncAuthenticationException("Transfer download authorization required (HTTP $code)")
+            if (code == 401) throw SyncAuthenticationException("Transfer access token expired or invalid (HTTP 401)")
+            if (code == 403) throw SyncPermanentException("Transfer access is forbidden for this branch (HTTP 403)")
             if (code == 408 || code == 429 || code >= 500) throw IOException("Temporary transfer download response (HTTP $code)")
             if (code !in 200..299) throw SyncPermanentException("Transfer download rejected (HTTP $code)")
             return JSONObject(responseText)
@@ -188,7 +189,8 @@ class OutboxSyncWorker(
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code == 401 || code == 403) throw SyncAuthenticationException("Download authentication/branch permission required (HTTP $code)")
+            if (code == 401) throw SyncAuthenticationException("Sync download access token expired or invalid (HTTP 401)")
+            if (code == 403) throw SyncPermanentException("Sync download is forbidden for this branch (HTTP 403)")
             if (code == 408 || code == 429 || code >= 500) throw IOException("Temporary download response (HTTP $code)")
             if (code !in 200..299) throw SyncPermanentException("Download rejected (HTTP $code)")
             return JSONObject(responseText)
@@ -216,7 +218,8 @@ class OutboxSyncWorker(
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code == 401 || code == 403) throw SyncAuthenticationException("Authentication or branch permission required (HTTP $code)")
+            if (code == 401) throw SyncAuthenticationException("Sync upload access token expired or invalid (HTTP 401)")
+            if (code == 403) throw SyncPermanentException("Sync upload is forbidden by server authorization (HTTP 403)")
             if (code == 408 || code == 429 || code >= 500) throw IOException("Temporary sync server response (HTTP $code)")
             if (code !in 200..299) throw SyncPermanentException("Server rejected batch (HTTP $code)")
             return JSONObject(responseText)
