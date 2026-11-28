@@ -25,6 +25,12 @@ class MoneyTest {
     }
 
     @Test
+    fun convertsPoishaToExactEditableTakaString() {
+        assertEquals("1234.50", Money.toTakaInputString(123_450L))
+        assertEquals("0.01", Money.toTakaInputString(1L))
+    }
+
+    @Test
     fun rejectsMoreThanTwoMeaningfulFractionDigits() {
         assertThrows(IllegalArgumentException::class.java) {
             Money.parseTakaToPoisha("1.001")
