@@ -63,7 +63,10 @@ class OutboxSyncWorker(
             if (!valid) dao.markRejected(event.id, "Invalid event UUID or JSON payload; manual correction required")
             valid
         }
-        if (validEvents.isEmpty()) return Result.success()
+        if (validEvents.isEmpty()) {
+            statusDao.save(SyncStatusEntity(credentials.organizationId, credentials.branchId, "ERROR", "Invalid outbox events were rejected and require review."))
+            return Result.success()
+        }
 
         return try {
             val response = postBatch(credentials, validEvents)
