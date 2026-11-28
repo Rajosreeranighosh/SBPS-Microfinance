@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -60,4 +61,21 @@ class OutboxCredentialRecoveryTest {
         assertEquals(setOf("org-a-event", "org-b-event"), outbox.pending().map { it.id }.toSet())
         assertEquals(0, outbox.resumeAfterCredentialsUpdated("org-a"))
     }
+    @Test
+    fun syncStatusPersistsPerOrganizationAndBranchAndCanBeCleared(): Unit = runBlocking {
+        val branchA = SyncStatusEntity("org-a", "branch-a", "AUTH_REQUIRED", "Token expired")
+        val branchB = SyncStatusEntity("org-a", "branch-b", "FORBIDDEN", "Branch access denied")
+
+        database.syncStatusDao().save(branchA)
+        database.syncStatusDao().save(branchB)
+
+        assertEquals("AUTH_REQUIRED", database.syncStatusDao().observe("org-a", "branch-a").first()?.status)
+        assertEquals("FORBIDDEN", database.syncStatusDao().observe("org-a", "branch-b").first()?.status)
+
+        database.syncStatusDao().clear("org-a", "branch-a")
+
+        assertEquals(null, database.syncStatusDao().observe("org-a", "branch-a").first())
+        assertEquals("FORBIDDEN", database.syncStatusDao().observe("org-a", "branch-b").first()?.status)
+    }
+
 }
