@@ -37,3 +37,6 @@ Steps 1–9 have implementation in progress or partial coverage. Steps 10–12 n
 - Every financial posting must be atomic, balanced and idempotent.
 - Corrections use linked reversals/adjustments, never destructive edits.
 - No real customer funds until the production release gate is satisfied.
+
+
+Steps 10–12 have initial server-side loan disbursement, repayment and savings handlers with balanced journals and focused unit tests; they still need PostgreSQL integration tests, account-balance controls and full reconciliation before they can be treated as production-complete. The branch cash opening foundation (step 14) is in place, and the server now reconstructs account normal-side balances from historical journals (V013), applies debit/credit movements to those balances, and checks branch cash before loan disbursements, source transfers and savings withdrawals. Ledger reductions are guarded against overdrawing the relevant normal-side account, while receipts can restore historical deficits. Server Gradle tests pass on commit 0ddee63; Android CI is still running. The current CI does not execute Flyway migrations against a real PostgreSQL instance, so database integration remains unverified. Expense and bank movement handlers, reconciliation, full master-data download/merge, KYC protection and production operations remain open.
