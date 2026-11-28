@@ -437,6 +437,30 @@ interface OutboxDao {
 }
 
 @Entity(
+    tableName = "sync_status",
+    primaryKeys = ["organizationId", "branchId"]
+)
+data class SyncStatusEntity(
+    val organizationId: String,
+    val branchId: String,
+    val status: String,
+    val message: String?,
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface SyncStatusDao {
+    @Query("SELECT * FROM sync_status WHERE organizationId = :organizationId AND branchId = :branchId LIMIT 1")
+    fun observe(organizationId: String, branchId: String): Flow<SyncStatusEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(status: SyncStatusEntity)
+
+    @Query("DELETE FROM sync_status WHERE organizationId = :organizationId AND branchId = :branchId")
+    suspend fun clear(organizationId: String, branchId: String)
+}
+
+@Entity(
     tableName = "savings_products",
     indices = [Index(value = ["organizationId", "code"], unique = true)]
 )
@@ -1799,9 +1823,9 @@ interface GeneralLedgerDao {
 @Database(
     entities = [
         MemberEntity::class, MemberKycProfileEntity::class, MemberNomineeEntity::class, MemberKycDocumentEntity::class, MemberKycAuditEntity::class, CenterEntity::class, FieldOfficerEntity::class,
-        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, BranchCashTransferEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class, SyncInboxEntity::class, SyncCursorEntity::class
+        MemberGroupEntity::class, SavingsProductEntity::class, SavingsAccountEntity::class, SavingsTransactionEntity::class, LoanProductEntity::class, LoanApplicationEntity::class, LoanEntity::class, LoanInstallmentEntity::class, LoanRepaymentEntity::class, LoanRepaymentAllocationEntity::class, BranchCashDayClosingEntity::class, BranchCashMovementEntity::class, BranchCashTransferEntity::class, LedgerAccountHeadEntity::class, LedgerAccountMappingEntity::class, LedgerJournalEntryEntity::class, LedgerJournalLineEntity::class, OutboxEntity::class, SyncInboxEntity::class, SyncCursorEntity::class, SyncStatusEntity::class
     ],
-    version = 20,
+    version = 21,
     exportSchema = true
 )
 abstract class LocalDatabase : RoomDatabase() {
@@ -1812,6 +1836,7 @@ abstract class LocalDatabase : RoomDatabase() {
     abstract fun memberGroupDao(): MemberGroupDao
     abstract fun outboxDao(): OutboxDao
     abstract fun syncInboxDao(): SyncInboxDao
+    abstract fun syncStatusDao(): SyncStatusDao
     abstract fun savingsDao(): SavingsDao
     abstract fun loanDao(): LoanDao
     abstract fun generalLedgerDao(): GeneralLedgerDao
@@ -2004,6 +2029,19 @@ abstract class LocalDatabase : RoomDatabase() {
         }
 
 
+        private val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS sync_status (
+                    organizationId TEXT NOT NULL,
+                    branchId TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    message TEXT,
+                    updatedAtEpochMs INTEGER NOT NULL,
+                    PRIMARY KEY(organizationId, branchId)
+                )""")
+            }
+        }
+
         private val MIGRATION_19_20 = object : Migration(19, 20) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS sync_inbox (eventId TEXT NOT NULL PRIMARY KEY, branchId TEXT NOT NULL, serverSequence INTEGER NOT NULL, aggregateType TEXT NOT NULL, aggregateId TEXT NOT NULL, eventType TEXT NOT NULL, schemaVersion INTEGER NOT NULL, occurredAt TEXT NOT NULL, processingStatus TEXT NOT NULL, payloadJson TEXT NOT NULL, receivedAtEpochMs INTEGER NOT NULL)")
@@ -2052,7 +2090,7 @@ abstract class LocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     LocalDatabase::class.java,
                     "uoms-local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21).build().also { INSTANCE = it }
             }
     }
 }
