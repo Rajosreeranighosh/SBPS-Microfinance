@@ -24,6 +24,9 @@ object Money {
         return taka.multiply(BigDecimal.valueOf(POISHA_PER_TAKA)).longValueExact()
     }
 
+    /** Converts integer poisha to an ungrouped decimal Taka string for editable fields. */
+    fun toTakaInputString(poisha: Long): String = BigDecimal.valueOf(poisha, 2).toPlainString()
+
     /** Formats integer poisha as Taka with exactly two fractional digits. */
     fun formatPoisha(poisha: Long, locale: Locale = Locale("en", "BD")): String {
         val amount = BigDecimal.valueOf(poisha, 2)
