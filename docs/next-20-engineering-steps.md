@@ -65,3 +65,7 @@ The integration test is skipped unless `UOMS_IT_DATABASE_URL` is configured. CI 
 ### Concurrent duplicate-delivery coverage
 
 The PostgreSQL sync-service integration suite now also starts two independent JDBC transactions behind a barrier and submits the same event concurrently. It asserts that both callers receive the applied acknowledgement while PostgreSQL retains exactly one sync-event row and one member row. This exercises the unique event key and `INSERT ... ON CONFLICT` idempotency path under contention. It is not a substitute for concurrent distinct financial postings, which still need dedicated journal-level tests. CI for this addition is pending.
+
+### Concurrent financial posting coverage
+
+The PostgreSQL sync-service integration suite now submits two distinct 7,000-poisha branch-expense events concurrently against a seeded 10,000-poisha cash balance. The acceptance criteria are exactly one APPLIED result and one insufficient-cash CONFLICT, a remaining cash balance of 3,000 poisha, one cash-movement record, and a 7,000/7,000 debit-credit journal. This specifically exercises the row lock acquired by the cash-balance check and verifies that concurrent expense posting cannot overdraw branch cash. PostgreSQL CI verification is pending.
