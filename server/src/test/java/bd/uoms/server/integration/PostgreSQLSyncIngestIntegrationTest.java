@@ -128,6 +128,87 @@ class PostgreSQLSyncIngestIntegrationTest {
     }
 
     @Test
+    void concurrentExpensesCannotOverdrawBranchCashAndKeepJournalsBalanced() throws Exception {
+        Fixture f = fixture();
+        UUID cashAccount = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO server_ledger_accounts
+              (id,organization_id,branch_id,account_code,account_name,account_class,balance_paisa)
+            VALUES (?, ?, ?, 'CASH_ON_HAND', 'Cash on hand', 'ASSET', 10000)
+            """, cashAccount, f.org(), f.branch());
+
+        SyncEventRequest firstEvent = cashExpenseEvent(f, UUID.randomUUID(), UUID.randomUUID(),
+            UUID.randomUUID(), "EXP-IT-1");
+        SyncEventRequest secondEvent = cashExpenseEvent(f, UUID.randomUUID(), UUID.randomUUID(),
+            UUID.randomUUID(), "EXP-IT-2");
+        Jwt jwt = token(f);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        SyncBatchResponse firstResult;
+        SyncBatchResponse secondResult;
+        try {
+            Future<SyncBatchResponse> first = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start barrier timed out");
+                return transactions.execute(status -> service.ingest(jwt, new SyncBatchRequest(List.of(firstEvent))));
+            });
+            Future<SyncBatchResponse> second = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start barrier timed out");
+                return transactions.execute(status -> service.ingest(jwt, new SyncBatchRequest(List.of(secondEvent))));
+            });
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "Both financial workers should be ready");
+            start.countDown();
+            firstResult = first.get(30, TimeUnit.SECONDS);
+            secondResult = second.get(30, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        List<String> statuses = List.of(firstResult.results().get(0).status(), secondResult.results().get(0).status());
+        assertEquals(1, statuses.stream().filter("APPLIED"::equals).count(),
+            "Only one 7,000-poisha expense may consume a 10,000-poisha cash balance");
+        assertEquals(1, statuses.stream().filter("CONFLICT"::equals).count(),
+            "The competing expense must be rejected after the cash account lock is released");
+        assertEquals(3000L, jdbc.queryForObject(
+            "SELECT balance_paisa FROM server_ledger_accounts WHERE organization_id=? AND id=?",
+            Long.class, f.org(), cashAccount));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT count(*) FROM server_cash_movements WHERE organization_id=? AND branch_id=?",
+            Integer.class, f.org(), f.branch()));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT count(*) FROM server_journal_entries WHERE organization_id=? AND branch_id=? AND journal_type='EXPENSE_POSTED'",
+            Integer.class, f.org(), f.branch()));
+        assertEquals(7000L, jdbc.queryForObject("""
+            SELECT COALESCE(SUM(l.debit_paisa),0)
+            FROM server_journal_lines l
+            JOIN server_journal_entries j ON j.organization_id=l.organization_id AND j.id=l.journal_entry_id
+            WHERE j.organization_id=? AND j.branch_id=? AND j.journal_type='EXPENSE_POSTED'
+            """, Long.class, f.org(), f.branch()));
+        assertEquals(7000L, jdbc.queryForObject("""
+            SELECT COALESCE(SUM(l.credit_paisa),0)
+            FROM server_journal_lines l
+            JOIN server_journal_entries j ON j.organization_id=l.organization_id AND j.id=l.journal_entry_id
+            WHERE j.organization_id=? AND j.branch_id=? AND j.journal_type='EXPENSE_POSTED'
+            """, Long.class, f.org(), f.branch()));
+    }
+
+    private static SyncEventRequest cashExpenseEvent(
+        Fixture f, UUID eventId, UUID movementId, UUID aggregateId, String idempotencyKey
+    ) throws Exception {
+        var payload = MAPPER.createObjectNode()
+            .put("branchId", f.branch().toString())
+            .put("movementType", "EXPENSE")
+            .put("amountPoisha", 7000)
+            .put("idempotencyKey", idempotencyKey)
+            .put("description", "Concurrent integration expense");
+        return new SyncEventRequest(eventId, f.device(), f.org(), f.branch(),
+            "BRANCH_CASH_MOVEMENT", movementId, "CASH_MOVEMENT_POSTED", 1,
+            Instant.parse("2026-11-28T02:30:00Z"), payload);
+    }
+
+    @Test
     void rejectedBatchRollsBackEarlierAcceptedEvent() throws Exception {
         Fixture f = fixture();
         UUID memberId = UUID.randomUUID();
