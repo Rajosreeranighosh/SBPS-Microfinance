@@ -15,12 +15,11 @@ import bd.uoms.app.domain.*
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeParseException
-import java.util.Locale
 
 private val REPORT_ZONE: ZoneId = ZoneId.of("Asia/Dhaka")
 
 private fun bdt(poisha: Long): String =
-    "৳ " + String.format(Locale.US, "%,.2f", poisha / 100.0)
+    bd.uoms.app.util.Money.formatPoisha(poisha)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
