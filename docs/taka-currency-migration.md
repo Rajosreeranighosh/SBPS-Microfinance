@@ -10,7 +10,7 @@ A value such as legacy `7000` in a `*_paisa` field represents **৳70.00**, not 
 
 ### PostgreSQL/server
 
-- Flyway migrations currently end at V015.
+- Flyway migrations now include V016 (decimal Taka shadow columns) and V017 (legacy-write compatibility triggers).
 - V010 defines loan principal, installment, repayment and allocation amounts using `*_paisa BIGINT`.
 - V014 defines cash movement `amount_paisa BIGINT`.
 - V002 and later ledger schema use `debit_paisa` / `credit_paisa` and related balance fields.
@@ -33,7 +33,7 @@ A value such as legacy `7000` in a `*_paisa` field represents **৳70.00**, not 
 ## Required migration sequence
 
 1. Complete a source and schema inventory of every monetary column, payload field, Room entity, calculation, receipt and report.
-2. Add Flyway V016 using additive decimal Taka columns (or a carefully reviewed in-place conversion) and backfill each legacy integer value by dividing by 100 exactly. Verify row counts, nullability, constraints, indexes and foreign keys before retiring old columns.
+2. V016 adds decimal Taka shadow columns and backfills each legacy integer value by dividing by 100 exactly. V017 installs database triggers that keep every shadow value synchronized on legacy inserts and updates. During this phase, legacy poisha columns remain authoritative; do not allow new Taka-contract writers yet. Verify populated-data conversion, row counts, constraints, indexes and foreign keys before retiring old columns.
 3. Update server domain/service calculations to `BigDecimal` with explicit scale 2 and rounding rules. Use decimal SQL arithmetic and compare totals exactly.
 4. Version financial sync contracts. New payload fields must be explicitly Taka-denominated (for example `amountTaka` and allocation `principalTaka` / `interestTaka` as decimal strings); reject old/new field mixing.
 5. Add Room migration(s) that convert persisted monetary values and pending outbox payloads atomically. Update entity properties, calculators, DAOs and UI formatters.
@@ -41,7 +41,7 @@ A value such as legacy `7000` in a `*_paisa` field represents **৳70.00**, not 
 7. Test migration with populated legacy PostgreSQL and Room fixtures, including interrupted migration/reopen, idempotent sync retry and offline queued events.
 8. Remove legacy fields only after all supported clients are upgraded and migration evidence is complete.
 
-## Financial safety gates
+## Compatibility phase (V017)\n\n- Every mapped legacy `*_paisa` write updates its matching `*_taka` value in the same database statement, including multi-column loan, journal and cash-close records.\n- SQL `NULL` legacy values remain `NULL` in the shadow field (for example, an unapproved loan principal).\n- The trigger intentionally treats legacy poisha as authoritative. Direct writes to Taka shadow columns are not a supported server contract until the server and event schemas are upgraded together.\n- Keep this compatibility layer until all old writers are retired; then make Taka columns authoritative and enforce appropriate `NOT NULL` constraints.\n\n## Financial safety gates
 
 - Exact conversion: legacy integer 12345 becomes Taka 123.45.
 - No data loss, double conversion, binary floating point or implicit unit inference.
