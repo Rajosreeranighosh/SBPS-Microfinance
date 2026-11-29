@@ -231,11 +231,29 @@ interface SyncInboxDao {
     @Query("SELECT COUNT(*) FROM sync_inbox WHERE branchId = :branchId")
     fun observeInboxCount(branchId: String): Flow<Int>
 
+    @Query("SELECT * FROM sync_inbox WHERE branchId = :branchId AND processingStatus IN ('PENDING', 'RETRY') ORDER BY serverSequence LIMIT :limit")
+    suspend fun pending(branchId: String, limit: Int = 100): List<SyncInboxEntity>
+
+    @Query("UPDATE sync_inbox SET processingStatus = 'PROCESSED' WHERE eventId = :eventId AND branchId = :branchId")
+    suspend fun markProcessed(branchId: String, eventId: String): Int
+
+    @Query("UPDATE sync_inbox SET processingStatus = 'RETRY' WHERE eventId = :eventId AND branchId = :branchId AND processingStatus != 'PROCESSED'")
+    suspend fun markRetry(branchId: String, eventId: String): Int
+
+    @Query("UPDATE sync_inbox SET processingStatus = 'CONFLICT' WHERE eventId = :eventId AND branchId = :branchId AND processingStatus != 'PROCESSED'")
+    suspend fun markConflict(branchId: String, eventId: String): Int
+
     @Query("SELECT * FROM sync_inbox WHERE branchId = :branchId ORDER BY serverSequence")
     fun observeInbox(branchId: String): Flow<List<SyncInboxEntity>>
 
     @Transaction
     suspend fun storePage(branchId: String, events: List<SyncInboxEntity>, nextCursor: Long) {
+        require(branchId.isNotBlank()) { "Inbox branch ID is required" }
+        require(nextCursor >= 0L) { "Inbox cursor cannot be negative" }
+        require(events.all { it.branchId == branchId }) { "Inbox page contains an event for another branch" }
+        require(events.all { it.serverSequence in 1..nextCursor }) { "Inbox event sequence is outside the downloaded cursor range" }
+        val currentCursor = cursor(branchId) ?: 0L
+        require(nextCursor >= currentCursor) { "Inbox cursor cannot move backwards" }
         insertEvents(events)
         saveCursor(SyncCursorEntity(branchId = branchId, serverSequence = nextCursor))
     }
