@@ -18,3 +18,13 @@ A six-digit code is for human comparison, not a secret password and not sufficie
 - Clearing app data or uninstalling the app may make the key unavailable; the installation must be enrolled again.
 - Device UUID is local metadata, not proof of identity. Trust decisions bind to the public-key fingerprint.
 - Lost-device revocation and group trust-list replication are still pending.
+
+
+## Trust registry implementation
+- Peer approvals are persisted locally and scoped by organization/group UUID and peer device UUID.
+- Approval records bind the peer public key and its SHA-256 fingerprint, and record the approving administrator device ID.
+- Revocation is retained as an auditable local state and immediately makes the peer fail the local trust check.
+- Approval rejects a public key whose computed fingerprint differs from the supplied fingerprint.
+- Tests cover organization isolation, fingerprint substitution, persistence, revocation and re-enrolment.
+
+The current registry uses app-private SharedPreferences as local metadata. It is not tamper-proof against a compromised/rooted device, and local approval metadata is not yet replicated or protected by a multi-device administrator quorum. Do not treat this registry alone as sufficient authorization for financial synchronization.
