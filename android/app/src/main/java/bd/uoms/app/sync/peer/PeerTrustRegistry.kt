@@ -64,7 +64,7 @@ class PeerTrustRegistry(context: Context) {
     @Synchronized
     fun get(groupId: String, deviceId: String): TrustedPeer? {
         val raw = preferences.getString(storageKey(groupId, deviceId), null) ?: return null
-        return runCatching { decode(raw) }.getOrNull()
+        return runCatching { decode(raw) }.getOrNull()\n            ?.takeIf { it.groupId == groupId && it.deviceId == deviceId }
     }
 
     @Synchronized
