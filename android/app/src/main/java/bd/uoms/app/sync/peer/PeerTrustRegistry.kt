@@ -48,7 +48,7 @@ class PeerTrustRegistry(context: Context) {
         requireUuid(deviceId, "deviceId")
         requireUuid(revokedByDeviceId, "revokedByDeviceId")
         val existing = get(groupId, deviceId) ?: return false
-        val revoked = existing.copy(approvedByDeviceId = revokedByDeviceId, revoked = true)
+        val revoked = existing.copy(revokedByDeviceId = revokedByDeviceId)
         check(preferences.edit().putString(storageKey(groupId, deviceId), encode(revoked)).commit()) {
             "Could not persist peer revocation"
         }
@@ -83,7 +83,7 @@ class PeerTrustRegistry(context: Context) {
 
     private fun encode(peer: TrustedPeer): String = listOf(
         peer.groupId, peer.deviceId, peer.publicKeyBase64, peer.fingerprintSha256,
-        peer.approvedByDeviceId, if (peer.revoked) "1" else "0"
+        peer.approvedByDeviceId, peer.revokedByDeviceId.orEmpty()
     ).joinToString(".") { Base64.getUrlEncoder().withoutPadding().encodeToString(it.toByteArray()) }
 
     private fun decode(raw: String): TrustedPeer {
@@ -91,7 +91,7 @@ class PeerTrustRegistry(context: Context) {
             String(Base64.getUrlDecoder().decode(it), Charsets.UTF_8)
         }
         require(fields.size == 6)
-        return TrustedPeer(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5] == "1")
+        return TrustedPeer(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5].ifEmpty { null })
     }
 
     private fun requireUuid(value: String, field: String) {
