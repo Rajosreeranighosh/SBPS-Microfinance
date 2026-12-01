@@ -34,7 +34,7 @@ class PeerTrustRegistry(context: Context) {
         }
         val record = TrustedPeer(
             groupId, deviceId, publicKeyBase64, fingerprintSha256.lowercase(),
-            approvedByDeviceId, revoked = false
+            approvedByDeviceId, revokedByDeviceId = null
         )
         check(preferences.edit().putString(storageKey(groupId, deviceId), encode(record)).commit()) {
             "Could not persist peer trust approval"
