@@ -1,76 +1,100 @@
-# UOMS offline synchronization design
+# UOMS Serverless Peer Synchronization
 
-## Delivery boundary
-Android remains local-first. A successful local Room transaction and its outbox insert are one atomic operation. A network timeout never rolls back a locally accepted collection, deposit, expense or transfer. The same immutable event UUID is retried until the server returns a durable acknowledgement.
+## Scope
+This design replaces the earlier central-server synchronization plan for routine operation. UOMS targets 2–3 Android phones, each with a local Room/SQLite database. Phones exchange events directly over local Wi-Fi or Wi-Fi Direct. No backend server, hosted database, cloud service or internet access is required.
 
-The server is authoritative for identity, organization/branch membership, authorization, global uniqueness, transfer lifecycle and cross-device reconciliation. A device is authoritative only for its locally captured, not-yet-acknowledged work.
+The old HTTP API, PostgreSQL and WorkManager server worker code may remain temporarily during migration, but must not be presented as the selected runtime architecture. They will be removed or isolated after peer sync parity and migration tests are complete.
 
-## Event envelope (API v1)
-```json
-{
-  "eventId": "UUID generated once on device",
-  "deviceId": "registered device UUID",
-  "organizationId": "UUID",
-  "branchId": "UUID",
-  "aggregateType": "LOAN_REPAYMENT",
-  "aggregateId": "UUID",
-  "eventType": "LOAN_REPAYMENT_RECORDED",
-  "schemaVersion": 1,
-  "occurredAt": "2026-01-01T10:00:00Z",
-  "payload": {}
-}
-```
-Never send passwords, access tokens, full NID, KYC document bytes or unmasked identity values in an event. KYC document content needs a separate encrypted upload protocol and per-role access checks.
+## Transport-independent protocol
+Wi-Fi and Wi-Fi Direct are carriers only. Both use the same protocol:
+- protocol name/version and organization/group UUID
+- stable device UUID and public-key fingerprint
+- authenticated session and negotiated capabilities
+- per-device event sequence/high-water marks
+- bounded event batches and canonical payload hashes
+- durable per-event acknowledgements and missing-range requests
+- explicit conflict records
+
+The initial frame codec uses a 4-byte big-endian length, payload and SHA-256 checksum. Maximum payload is 1 MiB. The checksum is only corruption detection; it is not authentication or encryption. Never exchange personal or financial data until the socket is protected by mutually authenticated TLS (or an equivalently reviewed authenticated-encryption channel).
+
+## Pairing and identity
+1. First device creates an organization sync-group UUID and device identity key in Android Keystore.
+2. New device generates its own key and presents a short-lived pairing request/QR or numeric verification code.
+3. An administrator approves the request on a trusted device after comparing the verification code.
+4. Devices exchange group metadata and signed public-key certificates/fingerprints.
+5. A device not in the trusted group is rejected before event exchange.
+6. Removing a lost device adds its key fingerprint to the local group revocation list, which is replicated to remaining trusted peers.
+7. Private keys never leave Android Keystore and are never included in backups.
+
+Pairing must be designed so an attacker cannot silently replace a peer or downgrade the protocol.
+
+## Event envelope
+Every event includes:
+- event UUID (created once and retained across retries)
+- organization/group UUID
+- originating device UUID
+- per-device monotonic sequence
+- actor/user UUID and branch UUID
+- aggregate type and aggregate UUID
+- event type and schema version
+- occurred-at timestamp (informational; not trusted for ordering)
+- dependency event IDs
+- canonical payload and SHA-256 payload hash
+- device signature over the canonical envelope
+
+Never include passwords, authentication secrets, full NID, raw KYC document bytes or unmasked identity values in synchronization metadata. Sensitive KYC content requires a separately encrypted, access-controlled transfer.
 
 ## Idempotency and conflict policy
-- Primary idempotency key: (organization_id, event_id). A repeated event with the same canonical payload hash receives the original acknowledgement and is not applied twice.
-- Reusing an event ID with a different payload hash is rejected and recorded as a security/integrity conflict (HTTP 409).
-- Every financial event must also retain its domain idempotency key/receipt identifier. Event-level idempotency does not replace repayment, savings, cash-movement or journal uniqueness.
-- Events are append-only. Never last-write-wins merge balances, journal lines, receipts, repayments or transfer states.
-- Non-financial profile edits may use optimistic version checks and a reviewable conflict queue.
-- Financial corrections are new, linked reversal/adjustment events. Never mutate a posted event to resolve a conflict.
+- Inbox uniqueness: (group_id, event_id).
+- Same event ID + same canonical hash: acknowledge as already received; never apply twice.
+- Same event ID + different hash: retain an integrity/security conflict and quarantine the peer/event.
+- Event application and durable inbox state changes occur in a Room transaction.
+- Acknowledgement is sent only after the inbox record is durably committed.
+- Outbox delivery state advances only after a durable peer acknowledgement.
+- Dependency gaps remain pending; request missing event ranges instead of applying out of order.
+- Profile edits use field-level versions and a review queue.
+- Financial events are append-only. Never last-write-wins merge balances, repayment allocations, receipts, journals or transfer states.
+- Corrections are new linked reversal/adjustment events.
 
-## Device authentication and authorization
-Use TLS only. Register devices through an administrator-approved enrollment flow. Issue short-lived signed access tokens with organization, user, device, allowed branch IDs, role/scope and expiry claims. Store refresh credentials in Android Keystore-backed encrypted storage; support remote device revocation and token rotation. Never trust organizationId/branchId from request JSON without comparing them to signed claims and server membership.
-
-The server must enforce organization isolation on every query and write, branch-level access on every branch resource, role/scope checks on sensitive actions, and rate limits on authentication and sync endpoints. Signing keys and database credentials must be supplied through deployment secrets, never committed.
+## Financial reconciliation
+- Every receipt and business operation has a domain-level idempotency key in addition to the event UUID.
+- Two devices may both collect while disconnected. Preserve both source events, then check receipt identity, installment outstanding balance and repayment allocation rules. Flag overpayment/duplicate business operations for authorized reconciliation; never discard a payment silently.
+- Derive balances from accepted ledger events; do not copy a peer's mutable balance as authoritative.
+- Journal debits equal credits exactly. Money is stored as integer poisha and displayed as Taka (100 poisha = ৳1.00).
+- Transfer lifecycle commands are validated against the source/destination roles and current state. Competing receive/cancel commands become a conflict requiring explicit resolution.
+- All accepted, rejected and reversed events retain actor, device, event UUID, local sequence and audit timestamps.
 
 ## Retry and recovery
-1. Read pending outbox rows in stable creation order.
-2. Send a bounded batch with the same event IDs on every retry.
-3. Server responds per event: accepted/applied, duplicate, retryable or conflict.
-4. Mark only acknowledged/duplicate rows synced. Keep retryable rows pending with exponential backoff and jitter.
-5. Persist conflict responses for operator review; never discard or auto-rewrite payloads.
-6. Download server changes using a branch cursor into the durable Room inbox; store each page and advance the cursor in one local database transaction. Domain-specific merge/application remains a separate step.
-7. On reinstall/device replacement, re-enroll the device and perform a server snapshot plus cursor-based catch-up. Never restore another device's credentials.
+1. Persist each business event and its outbox row in the same Room transaction.
+2. Connect and authenticate a trusted peer.
+3. Exchange high-water marks and request missing ranges.
+4. Send bounded batches in stable device-sequence order.
+5. Receiver validates signature, group, schema, payload hash and dependencies.
+6. Receiver commits inbox rows and cursor atomically.
+7. Receiver acknowledges only after commit.
+8. Sender marks only acknowledged events delivered; failed or interrupted batches remain retryable with the same event IDs.
+9. On reconnect, repeat handshake and resume from durable cursors. Duplicate delivery is expected and safe.
+10. Conflict events remain quarantined until an authorized user resolves them with a new adjustment/reversal event.
 
-## Branch transfer synchronization
-A transfer has one UUID across devices and one canonical server lifecycle: PENDING -> RECEIVED or PENDING -> CANCELLED. Source branch creates it; destination branch confirms receipt; only source branch may cancel while pending. The server serializes competing receive/cancel commands in a database transaction and rejects illegal transitions. Source and destination accounting movements are separately recorded and reconciled; no device may manufacture a RECEIVED state by editing a local row.
+## Android transport adapters
+- Local Wi-Fi: NSD discovery advertises the UOMS peer service; TCP sockets connect to the discovered host on the local subnet.
+- Wi-Fi Direct: WifiP2pManager discovers/negotiates a group; the group owner hosts the same peer protocol socket and the client connects to its group-owner address.
+- Both adapters call one transport-independent session engine. Do not duplicate event logic between transports.
+- Use bounded socket timeouts, cancellation, lifecycle-safe foreground UI for user-initiated sessions, and no open listener when sync is disabled.
+- Android runtime permissions and behavior vary by OS release; test Android 10 through current supported versions on physical devices.
 
-## Server audit and financial integrity
-Persist actor, device, organization, branch, event ID, action, resource, server timestamp and correlation ID. Audit records are append-only. Validate amount > 0, organization/branch ownership, receipt uniqueness, balanced journal debits/credits, allowed account classes and transfer source/destination consistency before applying financial events. Alert on hash mismatch, duplicate business idempotency key with changed content, negative/invalid balances, missing transfer counterpart and unbalanced journal batches.
-
-## Current API and client implementation
-- Android uses WorkManager for network-constrained upload and cursor download, HTTPS-only endpoint configuration, Android Keystore AES-GCM credential encryption, bounded batches, stable event IDs and persistent per-event status. Credential replacement resumes only `AUTH_REQUIRED` events belonging to the configured organization, and queues the next sync only after credentials are saved and recovery completes.
-- Android treats HTTP 401 as an expired/invalid access-token condition and parks affected outbox events in `AUTH_REQUIRED`; HTTP 403 is a permanent authorization/branch-scope failure and is surfaced as `REJECTED`, not mislabeled as token expiry. Automatic refresh remains disabled until a real identity provider supplies a token endpoint, client registration and refresh-token policy. Pull-only 401/403 responses now stop the current worker run instead of entering an endless transient retry loop; acknowledged uploads remain `UPLOADED` if a later pull is blocked.
-- Server exposes authenticated bootstrap, event ingest and branch-scoped cursor download endpoints. Read and write scopes are separate.
-- Android Room v20 stores downloaded server events in an inbox and persists a cursor per branch. The inbox is durable staging; it does not yet merge every aggregate into the business tables.
-- Android Room v21 persists the latest sync state per organization and branch (`SYNCING`, `SYNCED`, `QUEUED`, `AUTH_REQUIRED`, `FORBIDDEN`, `NETWORK_ERROR` or `ERROR`). Sync Settings displays this state in Bengali and English, including pull-only authorization failures that have no outbox event to annotate. Status records contain no access-token material; disconnecting clears the selected branch status.
-- Server transfer handler enforces source-only initiation/cancellation and destination-only receipt, posts balanced immutable source/destination/reversal journals, and exposes a canonical transfer snapshot so destination devices can discover incoming transfers and branches can reconcile terminal states. Missing or premature counterpart events become auditable conflicts.
-- Savings deposits and withdrawals are server-applied with locked account balances, unique business idempotency keys, minimum-balance checks for withdrawals, and double-entry cash/savings-liability journals.
-- Loan disbursement events include the complete installment schedule; the server reconciles principal/interest totals against the approved application before posting the principal journal.
-- Repayment events include installment-level principal/interest allocations; the server locks loan and installment rows, checks outstanding components, future-installment advance permission and receipt/idempotency keys, then posts a balanced cash/principal/interest journal.
-- Most other event families are currently stored but not yet applied to a server financial ledger. The UI therefore distinguishes uploaded from server-applied events.
-
-## Initial database foundation
-`database/migrations/V001__offline_sync_foundation.sql` defines organization/branch/user membership, device enrollment, idempotent event storage, conflict records, immutable audit records, canonical branch-transfer lifecycle and financial integrity-check results. This is a schema foundation, not a deployed server or a completed authentication system.
+## Current implementation status
+- Existing Room outbox/inbox and financial modules are present from the former server-oriented design.
+- A new peer frame codec provides length validation, a 1 MiB cap, truncation detection and SHA-256 corruption detection.
+- Discovery, pairing, authenticated encryption, socket sessions, peer inbox/outbox exchange and financial reconciliation are not yet complete.
+- Do not interpret frame checksums as security. Do not use this milestone for live customer funds.
 
 ## Delivery sequence
-1. PostgreSQL schema and API contract (initial foundation).
-2. Spring Boot API: JWT resource server, organization/branch bootstrap, batch event ingest and cursor download. Device enrollment and token issuance still require an external identity-provider/admin provisioning flow.
-3. Android HTTP client + WorkManager worker, durable backoff, acknowledgements, credential recovery and durable download inbox.
-4. Server-side domain handlers for repayments, savings, cash movements, journals and transfers.
-5. Cross-device integration tests, migration/restore tests, threat model, penetration testing and operational monitoring.
+1. Peer protocol and frame codec.
+2. Keystore device identity, signed pairing and mutual authentication.
+3. Wi-Fi LAN discovery and socket adapter.
+4. Wi-Fi Direct group negotiation and socket adapter.
+5. Durable handshake, batch transfer, ack/retry and resume.
+6. Room inbox/outbox event application and three-device integration tests.
+7. Conflict resolution, financial reconciliation, encrypted backup/restore and lost-device recovery.
 
-## Production gate
-Do not use this development build for live customer funds until server authentication, authorization, backups, restore drills, financial reconciliation, audit retention, privacy controls, regulatory/legal review and independent security testing are complete.
