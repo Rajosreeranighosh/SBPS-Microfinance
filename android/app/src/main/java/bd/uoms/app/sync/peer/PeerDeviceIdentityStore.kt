@@ -3,7 +3,7 @@ package bd.uoms.app.sync.peer
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Base64
+import java.util.Base64
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -36,7 +36,7 @@ class PeerDeviceIdentityStore(context: Context) {
         }
         return PeerDeviceIdentity(
             deviceId = deviceId,
-            publicKeyBase64 = Base64.encodeToString(publicKey, Base64.NO_WRAP),
+            publicKeyBase64 = Base64.getEncoder().encodeToString(publicKey),
             fingerprintSha256 = fingerprint(publicKey)
         )
     }
@@ -103,7 +103,7 @@ class PeerDeviceIdentityStore(context: Context) {
         ): Boolean {
             if (message.isEmpty() || signature.isEmpty() || publicKeyBase64.isBlank()) return false
             return runCatching {
-                val encoded = Base64.decode(publicKeyBase64, Base64.NO_WRAP)
+                val encoded = Base64.getDecoder().decode(publicKeyBase64)
                 val publicKey = KeyFactory.getInstance("EC")
                     .generatePublic(X509EncodedKeySpec(encoded))
                 Signature.getInstance(SIGNATURE_ALGORITHM).run {
