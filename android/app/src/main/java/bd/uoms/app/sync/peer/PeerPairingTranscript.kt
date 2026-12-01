@@ -3,6 +3,7 @@ package bd.uoms.app.sync.peer
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.util.UUID
+import java.util.Base64
 
 /**
  * Canonical, versioned pairing transcript. Both peers sign exactly these bytes.
@@ -49,6 +50,26 @@ data class PeerPairingTranscript(
         }
         return output.toByteArray()
     }
+
+    /**
+     * Verifies both signatures and proves each supplied public key matches the
+     * fingerprint bound into this transcript. A valid signature from an unrelated
+     * key is never sufficient.
+     */
+    fun verifyBothSignatures(
+        initiatorPublicKeyBase64: String,
+        initiatorSignature: ByteArray,
+        responderPublicKeyBase64: String,
+        responderSignature: ByteArray
+    ): Boolean = runCatching {
+        val bytes = canonicalBytes()
+        val initiatorKey = Base64.getDecoder().decode(initiatorPublicKeyBase64)
+        val responderKey = Base64.getDecoder().decode(responderPublicKeyBase64)
+        PeerDeviceIdentityStore.fingerprint(initiatorKey).equals(initiatorFingerprint, ignoreCase = true) &&
+            PeerDeviceIdentityStore.fingerprint(responderKey).equals(responderFingerprint, ignoreCase = true) &&
+            PeerDeviceIdentityStore.verify(bytes, initiatorSignature, initiatorPublicKeyBase64) &&
+            PeerDeviceIdentityStore.verify(bytes, responderSignature, responderPublicKeyBase64)
+    }.getOrDefault(false)
 
     private fun requireUuid(value: String, field: String) {
         require(runCatching { UUID.fromString(value).toString() == value.lowercase() }.getOrDefault(false)) {
