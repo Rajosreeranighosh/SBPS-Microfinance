@@ -5,11 +5,9 @@ import java.util.Base64
 import java.util.UUID
 
 /**
- * Organization-scoped, local trust decisions. Approval is deliberately explicit:
- * callers must invoke approve only after an authenticated administrator confirms
- * the physical-device comparison. SharedPreferences is app-sandbox metadata, not
- * tamper-proof storage; this registry is not a substitute for signed serverless
- * group governance or Android device integrity.
+ * Organization-scoped local trust decisions. Approval must follow an explicit
+ * administrator confirmation. SharedPreferences is app-private metadata, not
+ * tamper-proof storage and not a substitute for signed group governance.
  */
 class PeerTrustRegistry(context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -36,9 +34,7 @@ class PeerTrustRegistry(context: Context) {
             groupId, deviceId, publicKeyBase64, fingerprintSha256.lowercase(),
             approvedByDeviceId, revokedByDeviceId = null
         )
-        check(preferences.edit().putString(storageKey(groupId, deviceId), encode(record)).commit()) {
-            "Could not persist peer trust approval"
-        }
+        persist(record)
         return record
     }
 
@@ -48,10 +44,7 @@ class PeerTrustRegistry(context: Context) {
         requireUuid(deviceId, "deviceId")
         requireUuid(revokedByDeviceId, "revokedByDeviceId")
         val existing = get(groupId, deviceId) ?: return false
-        val revoked = existing.copy(revokedByDeviceId = revokedByDeviceId)
-        check(preferences.edit().putString(storageKey(groupId, deviceId), encode(revoked)).commit()) {
-            "Could not persist peer revocation"
-        }
+        persist(existing.copy(revokedByDeviceId = revokedByDeviceId))
         return true
     }
 
@@ -63,8 +56,11 @@ class PeerTrustRegistry(context: Context) {
 
     @Synchronized
     fun get(groupId: String, deviceId: String): TrustedPeer? {
+        requireUuid(groupId, "groupId")
+        requireUuid(deviceId, "deviceId")
         val raw = preferences.getString(storageKey(groupId, deviceId), null) ?: return null
-        return runCatching { decode(raw) }.getOrNull()\n            ?.takeIf { it.groupId == groupId && it.deviceId == deviceId }
+        return runCatching { decode(raw) }.getOrNull()
+            ?.takeIf { it.groupId == groupId && it.deviceId == deviceId }
     }
 
     @Synchronized
@@ -73,10 +69,19 @@ class PeerTrustRegistry(context: Context) {
         val prefix = "$KEY_PREFIX$groupId:"
         return preferences.all.entries
             .filter { it.key.startsWith(prefix) }
-            .mapNotNull { (key, value) ->
-                (value as? String)?.let { raw -> runCatching { decode(raw) }.getOrNull() }
+            .mapNotNull { entry ->
+                (entry.value as? String)?.let { raw ->
+                    runCatching { decode(raw) }.getOrNull()
+                        ?.takeIf { it.groupId == groupId }
+                }
             }
             .sortedBy { it.deviceId }
+    }
+
+    private fun persist(peer: TrustedPeer) {
+        check(preferences.edit().putString(storageKey(peer.groupId, peer.deviceId), encode(peer)).commit()) {
+            "Could not persist peer trust decision"
+        }
     }
 
     private fun storageKey(groupId: String, deviceId: String) = "$KEY_PREFIX$groupId:$deviceId"
@@ -84,14 +89,19 @@ class PeerTrustRegistry(context: Context) {
     private fun encode(peer: TrustedPeer): String = listOf(
         peer.groupId, peer.deviceId, peer.publicKeyBase64, peer.fingerprintSha256,
         peer.approvedByDeviceId, peer.revokedByDeviceId.orEmpty()
-    ).joinToString(".") { Base64.getUrlEncoder().withoutPadding().encodeToString(it.toByteArray()) }
+    ).joinToString(".") {
+        Base64.getUrlEncoder().withoutPadding().encodeToString(it.toByteArray(Charsets.UTF_8))
+    }
 
     private fun decode(raw: String): TrustedPeer {
         val fields = raw.split(".").map {
             String(Base64.getUrlDecoder().decode(it), Charsets.UTF_8)
         }
         require(fields.size == 6)
-        return TrustedPeer(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5].ifEmpty { null })
+        return TrustedPeer(
+            fields[0], fields[1], fields[2], fields[3], fields[4],
+            fields[5].ifEmpty { null }
+        )
     }
 
     private fun requireUuid(value: String, field: String) {
@@ -106,8 +116,10 @@ class PeerTrustRegistry(context: Context) {
         val publicKeyBase64: String,
         val fingerprintSha256: String,
         val approvedByDeviceId: String,
-        val revoked: Boolean
-    )
+        val revokedByDeviceId: String?
+    ) {
+        val revoked: Boolean get() = revokedByDeviceId != null
+    }
 
     companion object {
         private const val PREFERENCES = "uoms_peer_trust_registry_v1"
