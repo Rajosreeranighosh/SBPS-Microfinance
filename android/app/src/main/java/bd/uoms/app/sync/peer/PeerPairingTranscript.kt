@@ -37,16 +37,16 @@ data class PeerPairingTranscript(
         DataOutputStream(output).use { data ->
             data.write(MAGIC)
             data.writeInt(protocolVersion)
-            data.writeUtf8(groupId)
-            data.writeUtf8(initiatorDeviceId)
-            data.writeUtf8(responderDeviceId)
+            data.writeUtf8(groupId.lowercase())
+            data.writeUtf8(initiatorDeviceId.lowercase())
+            data.writeUtf8(responderDeviceId.lowercase())
             data.writeUtf8(initiatorFingerprint.lowercase())
             data.writeUtf8(responderFingerprint.lowercase())
             data.writeInt(challenge.size)
             data.write(challenge)
             val sorted = capabilities.sorted()
             data.writeInt(sorted.size)
-            sorted.forEach(data::writeUtf8)
+            sorted.forEach { capability -> data.writeUtf8(capability) }
         }
         return output.toByteArray()
     }
